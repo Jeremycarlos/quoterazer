@@ -1,0 +1,85 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Default: Ferrari Scuderia Carbon & Rosso Corsa */
+:root, [data-theme="ferrari"] {
+  --bg-stage: #14161A;
+  --bg-app: #0E1014;
+  --bg-surface: #171A21;
+  --bg-elevated: #212530;
+  --bg-header-glow: radial-gradient(115% 88% at 50% -18%, rgba(225, 29, 46, 0.34) 0%, rgba(127, 29, 29, 0.12) 48%, rgba(14, 16, 20, 0) 100%);
+  --border: #262B36;
+  --border-strong: #373F4E;
+
+  --ink-1: #F8FAFC;
+  --ink-2: #CBD5E1;
+  --ink-3: #8E9BAE;
+  --ink-4: #64748B;
+
+  --brand: #E11D2E;
+  --brand-hover: #C81625;
+  --brand-soft: rgba(225, 29, 46, 0.14);
+  --brand-glow: rgba(225, 29, 46, 0.42);
+
+  --cut: #F87171;
+  --cut-bg: rgba(239, 68, 68, 0.12);
+  --cut-border: rgba(239, 68, 68, 0.32);
+
+  --diy: #FBBF24;
+  --diy-bg: rgba(245, 158, 11, 0.12);
+  --diy-border: rgba(245, 158, 11, 0.32);
+
+  --verify: #60A5FA;
+  --verify-bg: rgba(59, 130, 246, 0.14);
+  --verify-border: rgba(59, 130, 246, 0.34);
+
+  --keep: #34D399;
+  --keep-bg: rgba(16, 185, 129, 0.12);
+  --keep-border: rgba(16, 185, 129, 0.32);
+
+  --nav-bg: rgba(16, 18, 23, 0.96);
+  --sheet-bg: #15181F;
+}
+
+/* Daylight High-Contrast Mode: Porsche GT Silver & Metallic Red Line (no cheap pink tint!) */
+[data-theme="porsche"] {
+  --bg-stage: #D8DDE5;
+  --bg-app: #EFEFEF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F4F5F7;
+  --bg-header-glow: linear-gradient(180deg, #E3E7EE 0%, #EFEFEF 100%);
+  --border: #E2E5EB;
+  --border-strong: #C5CCD6;
+
+  --ink-1: #111317;
+  --ink-2: #3A4250;
+  --ink-3: #646E7F;
+  --ink-4: #949EAE;
+
+  --brand: #D5001C;
+  --brand-hover: #B50017;
+  --brand-soft: rgba(213, 0, 28, 0.08);
+  --brand-glow: rgba(213, 0, 28, 0.28);
+
+  --cut: #B91C1C;
+  --cut-bg: #FEF2F2;
+  --cut-border: #FECACA;
+
+  --diy: #B45309;
+  --diy-bg: #FFFBEB;
+  --diy-border: #FDE68A;
+
+  --verify: #1D4ED8;
+  --verify-bg: #EFF6FF;
+  --verify-border: #BFDBFE;
+
+  --keep: #047857;
+  --keep-bg: #ECFDF5;
+  --keep-border: #A7F3D0;
+
+  --nav-bg: rgba(255, 255, 255, 0.96);
+  --sheet-bg: #FFFFFF;
+}
+
+.tabular { font-variant-numeric: tabular-nums; }

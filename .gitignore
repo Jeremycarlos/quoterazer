@@ -1,0 +1,15 @@
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+.worktrees/
+eval/.cache/
+eval/dataset/raw_unmasked/
+.DS_Store
+*.tsbuildinfo
+next-env.d.ts
+eval/__pycache__/
+**/.pytest_cache/
+.venv/

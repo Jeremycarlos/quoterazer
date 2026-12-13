@@ -1,0 +1,2470 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="ferrari">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>QuoteRazor 养车防宰副驾 — 手机端高保真原型 v3.2</title>
+  <style>
+    /* ==================== MOTORSPORT THEME TOKENS ==================== */
+    /* Default: Ferrari Scuderia Carbon & Rosso Corsa */
+    :root, [data-theme="ferrari"] {
+      --bg-stage: #14161A;
+      --bg-app: #0E1014;
+      --bg-surface: #171A21;
+      --bg-elevated: #212530;
+      --bg-header-glow: radial-gradient(115% 88% at 50% -18%, rgba(225, 29, 46, 0.34) 0%, rgba(127, 29, 29, 0.12) 48%, rgba(14, 16, 20, 0) 100%);
+      --border: #262B36;
+      --border-strong: #373F4E;
+
+      --ink-1: #F8FAFC;
+      --ink-2: #CBD5E1;
+      --ink-3: #8E9BAE;
+      --ink-4: #64748B;
+
+      --brand: #E11D2E;
+      --brand-hover: #C81625;
+      --brand-soft: rgba(225, 29, 46, 0.14);
+      --brand-glow: rgba(225, 29, 46, 0.42);
+
+      --cut: #F87171;
+      --cut-bg: rgba(239, 68, 68, 0.12);
+      --cut-border: rgba(239, 68, 68, 0.32);
+
+      --diy: #FBBF24;
+      --diy-bg: rgba(245, 158, 11, 0.12);
+      --diy-border: rgba(245, 158, 11, 0.32);
+
+      --verify: #60A5FA;
+      --verify-bg: rgba(59, 130, 246, 0.14);
+      --verify-border: rgba(59, 130, 246, 0.34);
+
+      --keep: #34D399;
+      --keep-bg: rgba(16, 185, 129, 0.12);
+      --keep-border: rgba(16, 185, 129, 0.32);
+
+      --nav-bg: rgba(16, 18, 23, 0.96);
+      --sheet-bg: #15181F;
+    }
+
+    /* Daylight High-Contrast Mode: Porsche GT Silver & Metallic Red Line (no cheap pink tint!) */
+    [data-theme="porsche"] {
+      --bg-stage: #D8DDE5;
+      --bg-app: #EFEFEF;
+      --bg-surface: #FFFFFF;
+      --bg-elevated: #F4F5F7;
+      --bg-header-glow: linear-gradient(180deg, #E3E7EE 0%, #EFEFEF 100%);
+      --border: #E2E5EB;
+      --border-strong: #C5CCD6;
+
+      --ink-1: #111317;
+      --ink-2: #3A4250;
+      --ink-3: #646E7F;
+      --ink-4: #949EAE;
+
+      --brand: #D5001C;
+      --brand-hover: #B50017;
+      --brand-soft: rgba(213, 0, 28, 0.08);
+      --brand-glow: rgba(213, 0, 28, 0.28);
+
+      --cut: #B91C1C;
+      --cut-bg: #FEF2F2;
+      --cut-border: #FECACA;
+
+      --diy: #B45309;
+      --diy-bg: #FFFBEB;
+      --diy-border: #FDE68A;
+
+      --verify: #1D4ED8;
+      --verify-bg: #EFF6FF;
+      --verify-border: #BFDBFE;
+
+      --keep: #047857;
+      --keep-bg: #ECFDF5;
+      --keep-border: #A7F3D0;
+
+      --nav-bg: rgba(255, 255, 255, 0.96);
+      --sheet-bg: #FFFFFF;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg-stage);
+      color: var(--ink-1);
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 10px 14px;
+      gap: 10px;
+      transition: background 0.2s ease;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    /* Compact Desktop Stage Bar — guarantees entire phone fits 100% inside 1440x900 viewport! */
+    .stage-bar {
+      width: 100%;
+      max-width: 860px;
+      background: rgba(23, 26, 33, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      color: #F1F5F9;
+      border-radius: 10px;
+      padding: 7px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .stage-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .stage-label { font-size: 11px; color: #94A3B8; }
+    .stage-btn {
+      font-size: 11px;
+      font-weight: 500;
+      padding: 4px 9px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #CBD5E1;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .stage-btn:hover { color: #FFFFFF; background: rgba(255, 255, 255, 0.12); }
+    .stage-btn.active { background: #FFFFFF; color: #0F172A; border-color: #FFFFFF; font-weight: 600; }
+    .swatch { width: 8px; height: 8px; border-radius: 999px; display: inline-block; }
+
+    /* Responsive Phone Bezel: always fits within desktop viewport with zero clipping */
+    .phone-bezel {
+      width: 392px;
+      height: min(812px, calc(100vh - 70px));
+      min-height: 620px;
+      background: #090A0D;
+      border-radius: 46px;
+      padding: 10px;
+      box-shadow:
+        0 24px 56px rgba(0, 0, 0, 0.45),
+        inset 0 0 0 2px #2D323D;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .phone-screen {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-app);
+      border-radius: 37px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    @media (max-width: 480px) {
+      body { padding: 0; height: 100dvh; background: var(--bg-app); }
+      .stage-bar { display: none; }
+      .phone-bezel {
+        width: 100vw;
+        height: 100dvh;
+        min-height: 0;
+        border-radius: 0;
+        padding: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      .phone-screen { border-radius: 0; }
+      .ios-status-bar, .home-indicator-wrap { display: none !important; }
+    }
+
+    /* Status Bar */
+    .ios-status-bar {
+      height: 40px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-1);
+      flex-shrink: 0;
+      position: relative;
+      z-index: 30;
+    }
+    .dynamic-island {
+      width: 90px;
+      height: 22px;
+      background: #000000;
+      border-radius: 999px;
+      position: absolute;
+      left: 50%;
+      top: 9px;
+      transform: translateX(-50%);
+    }
+
+    .screen {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      flex-direction: column;
+      position: relative;
+    }
+    .screen.active { display: flex; }
+
+    /* ==================== SCREEN 1: HOME (CLEAN, DE-DUPLICATED) ==================== */
+    .home-scroll {
+      flex: 1;
+      overflow-y: auto;
+      background-image: var(--bg-header-glow);
+      background-repeat: no-repeat;
+      background-size: 100% 300px;
+      padding-bottom: 84px;
+    }
+    .home-scroll::-webkit-scrollbar { width: 0; }
+
+    .cs-topbar {
+      padding: 2px 16px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .cs-brand { display: flex; align-items: center; gap: 8px; }
+    .cs-logo {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: var(--brand);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 10px var(--brand-glow);
+    }
+    .cs-name { font-size: 16.5px; font-weight: 700; letter-spacing: -0.02em; color: var(--ink-1); }
+    .cs-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--brand);
+      background: var(--brand-soft);
+      border: 1px solid var(--brand-glow);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    /* Compact Garage Bar */
+    .garage-bar {
+      margin: 0 14px 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .garage-left { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .garage-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--brand); flex-shrink: 0; }
+    .garage-car { font-size: 13px; font-weight: 600; color: var(--ink-1); }
+    .garage-meta { font-size: 11px; color: var(--ink-3); margin-top: 1px; }
+    .garage-btn {
+      font-size: 11px;
+      color: var(--ink-2);
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 4px 8px;
+      border-radius: 6px;
+      flex-shrink: 0;
+    }
+
+    /* De-duplicated 4-Icon Utility Grid (Zero overlap with Camera FAB!) */
+    .action-grid {
+      margin: 0 14px 12px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 8px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 4px;
+    }
+    .action-cell {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      position: relative;
+    }
+    .action-cell:active { transform: scale(0.95); }
+    .action-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 11px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-1);
+    }
+    .action-icon.accent {
+      background: var(--brand-soft);
+      border-color: var(--brand-glow);
+      color: var(--brand);
+    }
+    .action-label { font-size: 11px; font-weight: 500; color: var(--ink-2); }
+    .v2-tag {
+      position: absolute;
+      top: -4px;
+      right: 6px;
+      font-size: 9px;
+      font-weight: 700;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--ink-3);
+    }
+
+    /* Minimal Savings Hero Banner */
+    .savings-hero {
+      margin: 0 14px 14px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--brand);
+      border-radius: 12px;
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sh-k { font-size: 11px; color: var(--ink-3); }
+    .sh-v { font-size: 20px; font-weight: 700; color: var(--ink-1); margin-top: 1px; letter-spacing: -0.02em; }
+    .sh-r { text-align: right; font-size: 11px; color: var(--keep); font-weight: 600; }
+
+    /* Recent Audited Documents */
+    .sec-head {
+      padding: 0 16px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sec-title { font-size: 13.5px; font-weight: 600; color: var(--ink-1); }
+    .sec-sub { font-size: 11px; color: var(--ink-3); }
+
+    .doc-list { padding: 0 14px; display: flex; flex-direction: column; gap: 8px; }
+    .doc-item {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px 11px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+    }
+    .doc-item:hover { border-color: var(--border-strong); }
+    .doc-thumb {
+      width: 44px;
+      height: 56px;
+      border-radius: 6px;
+      background: #F8FAFC;
+      border: 1px solid #CBD5E1;
+      padding: 5px 4px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .dt-head { height: 3.5px; width: 68%; background: #334155; border-radius: 1px; margin: 0 auto; }
+    .dt-blur { height: 4.5px; width: 88%; background: #CBD5E1; border-radius: 2px; }
+    .dt-row { height: 3px; border-radius: 1px; background: #94A3B8; width: 100%; }
+    .dt-row.cut { background: #EF4444; width: 92%; }
+    .dt-row.diy { background: #F59E0B; width: 82%; }
+    .dt-row.verify { background: #3B82F6; width: 86%; }
+    .dt-pages {
+      position: absolute; bottom: 2px; right: 2px;
+      font-size: 8px; font-weight: 700;
+      background: rgba(15, 23, 42, 0.8); color: #FFF;
+      padding: 0 3px; border-radius: 2px;
+    }
+    .doc-info { flex: 1; min-width: 0; }
+    .doc-title { font-size: 13px; font-weight: 600; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .doc-sub { font-size: 11px; color: var(--ink-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .doc-tags { margin-top: 5px; display: flex; align-items: center; gap: 6px; }
+    .doc-save {
+      font-size: 11px; font-weight: 700;
+      color: var(--keep); background: var(--keep-bg); border: 1px solid var(--keep-border);
+      padding: 1px 6px; border-radius: 5px;
+    }
+    .doc-stage {
+      font-size: 10px; color: var(--ink-3);
+      background: var(--bg-elevated); border: 1px solid var(--border);
+      padding: 1px 6px; border-radius: 5px;
+    }
+
+    /* CamScanner-style Bottom Bar with Raised Center Camera Button */
+    .cs-bottom-bar {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 56px;
+      background: var(--nav-bg);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr 1fr 74px 1fr 1fr;
+      align-items: center;
+      z-index: 25;
+    }
+    .tab-item {
+      border: none;
+      background: transparent;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: var(--ink-3);
+      font-size: 10px;
+      font-weight: 500;
+      cursor: pointer;
+      height: 100%;
+    }
+    .tab-item.active { color: var(--brand); font-weight: 600; }
+    .fab-slot { position: relative; display: flex; justify-content: center; height: 100%; }
+    .camera-fab {
+      position: absolute;
+      top: -20px;
+      width: 56px;
+      height: 56px;
+      border-radius: 999px;
+      border: 4px solid var(--bg-app);
+      background: var(--brand);
+      color: #FFFFFF;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 8px 20px var(--brand-glow);
+      transition: transform 0.15s ease;
+    }
+    .camera-fab:active { transform: scale(0.93); }
+
+    /* ==================== SCREEN 2: 3-STEP LASER SCANNING ==================== */
+    .scan-screen {
+      flex: 1;
+      background: #090A0D;
+      color: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      gap: 18px;
+    }
+    .scan-frame {
+      width: 256px;
+      border-radius: 11px;
+      background: #FFFFFF;
+      padding: 14px 12px;
+      position: relative;
+      overflow: hidden;
+      border: 2px solid var(--brand);
+      box-shadow: 0 0 28px var(--brand-glow);
+      color: #0F172A;
+    }
+    .laser-line {
+      position: absolute;
+      left: 0; right: 0;
+      height: 3px;
+      background: var(--brand);
+      box-shadow: 0 0 14px 4px var(--brand-glow);
+      animation: laserScan 1.3s ease-in-out infinite;
+    }
+    @keyframes laserScan { 0% { top: 6%; } 50% { top: 90%; } 100% { top: 6%; } }
+    .scan-row-mock {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10.5px;
+      padding: 4px 5px;
+      border-left: 2px solid transparent;
+      transition: all 0.3s ease;
+    }
+    .scan-row-mock.lit-cut { background: rgba(220, 38, 38, 0.12); border-left-color: #DC2626; }
+    .scan-row-mock.lit-diy { background: rgba(217, 119, 6, 0.12); border-left-color: #D97706; }
+    .scan-row-mock.lit-verify { background: rgba(37, 99, 235, 0.12); border-left-color: #2563EB; }
+
+    .step-list { width: 100%; max-width: 280px; display: flex; flex-direction: column; gap: 9px; }
+    .step-row { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: #64748B; }
+    .step-row.active { color: #FFFFFF; font-weight: 600; }
+    .step-row.done { color: #34D399; }
+    .step-dot {
+      width: 18px; height: 18px; border-radius: 999px;
+      border: 1.5px solid currentColor;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 10px; flex-shrink: 0;
+    }
+
+    /* ==================== SCREEN 3: REPORT (DRAGGABLE RECEIPT + CONTINUOUS DRAGGABLE DRAWER) ==================== */
+    .rep-nav {
+      height: 42px;
+      padding: 0 12px;
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+      z-index: 25;
+    }
+    .rep-nav-btn {
+      border: none; background: transparent; color: var(--ink-1);
+      font-size: 12.5px; font-weight: 500;
+      display: inline-flex; align-items: center; gap: 3px; cursor: pointer;
+    }
+    .rep-nav-title { font-size: 13.5px; font-weight: 600; color: var(--ink-1); }
+    .rep-nav-actions { display: flex; align-items: center; gap: 6px; }
+    .icon-pill-btn {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--ink-2);
+      font-size: 11px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .icon-pill-btn:hover { color: var(--ink-1); border-color: var(--border-strong); }
+
+    /* Compact Low-Noise KPI Strip */
+    .rep-kpi {
+      background: var(--bg-surface);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      z-index: 24;
+    }
+    .kpi-meta { font-size: 11px; color: var(--ink-3); }
+    .kpi-nums { display: flex; align-items: baseline; gap: 7px; margin-top: 1px; }
+    .kpi-net { font-size: 20px; font-weight: 700; color: var(--ink-1); letter-spacing: -0.02em; }
+    .kpi-orig { font-size: 11.5px; color: var(--ink-4); text-decoration: line-through; }
+    .kpi-save-box {
+      background: var(--keep-bg);
+      border: 1px solid var(--keep-border);
+      border-radius: 8px;
+      padding: 4px 10px;
+      text-align: right;
+    }
+    .kpi-save-k { font-size: 9.5px; color: var(--keep); opacity: 0.9; }
+    .kpi-save-v { font-size: 15px; font-weight: 700; color: var(--keep); }
+
+    /* Split Stage: strictly contained between KPI bar & Bottom Dock (NEVER traps full-screen drawer!) */
+    .split-stage {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+      overflow: hidden;
+      background: var(--bg-app);
+    }
+
+    /* Top Layer: Draggable / Scrollable Original Receipt Viewport (dynamically bounded above drawer!) */
+    .receipt-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 48%;
+      overflow-y: auto;
+      padding: 8px 12px 24px;
+      cursor: grab;
+      user-select: none;
+      -webkit-overflow-scrolling: touch;
+      transition: bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .receipt-layer.no-anim { transition: none; }
+    .receipt-layer.dragging { cursor: grabbing; }
+    .receipt-layer::-webkit-scrollbar { width: 4px; }
+    .receipt-layer::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+
+    .receipt-tools {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 7px;
+    }
+    .r-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+      color: var(--ink-2);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .r-pill input { accent-color: var(--brand); }
+    .r-pill.active {
+      background: var(--verify-bg);
+      border-color: var(--verify-border);
+      color: var(--verify);
+      font-weight: 600;
+    }
+
+    .fallback-strip {
+      display: none;
+      margin-bottom: 7px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--diy-bg);
+      border: 1px solid var(--diy-border);
+      color: var(--diy);
+      font-size: 11px;
+      line-height: 1.4;
+    }
+    .fallback-strip.visible { display: block; }
+
+    .paper-sheet {
+      background: #FFFFFF;
+      color: #0F172A;
+      border-radius: 10px;
+      padding: 12px 11px 14px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24);
+      border: 1px solid #CBD5E1;
+    }
+    .paper-head {
+      text-align: center;
+      border-bottom: 1.5px solid #0F172A;
+      padding-bottom: 5px;
+      margin-bottom: 7px;
+    }
+    .paper-dealer { font-size: 12px; font-weight: 700; color: #0F172A; }
+    .paper-sub { font-size: 10px; color: #64748B; }
+    .paper-meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px 6px;
+      font-size: 10.5px;
+      color: #334155;
+      padding-bottom: 6px;
+      margin-bottom: 6px;
+      border-bottom: 1px dashed #CBD5E1;
+    }
+    .pii-box { position: relative; display: inline-flex; align-items: center; }
+    .pii-box.masked .pii-t { filter: blur(4px); opacity: 0.45; }
+    .pii-tag {
+      display: none;
+      position: absolute; inset: -1px -3px;
+      background: rgba(241, 245, 249, 0.85);
+      backdrop-filter: blur(4px);
+      border: 1px solid #CBD5E1;
+      border-radius: 3px;
+      align-items: center; justify-content: center; gap: 2px;
+      font-size: 9px; font-weight: 600; color: #475569;
+    }
+    .pii-box.masked .pii-tag { display: inline-flex; }
+
+    .p-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 6px;
+      border-bottom: 1px solid #EEF2F6;
+      cursor: pointer;
+    }
+    .p-row.hl-cut { background: rgba(220, 38, 38, 0.08); box-shadow: inset 3px 0 0 #DC2626; }
+    .p-row.hl-diy { background: rgba(217, 119, 6, 0.09); box-shadow: inset 3px 0 0 #D97706; }
+    .p-row.hl-verify { background: rgba(37, 99, 235, 0.09); box-shadow: inset 3px 0 0 #2563EB; }
+    .p-row.hl-keep { background: transparent; }
+    .p-row.spotlight {
+      outline: 2px solid #E11D2E;
+      outline-offset: -2px;
+      background: rgba(225, 29, 46, 0.13) !important;
+      border-radius: 4px;
+    }
+    .p-row.no-hl { background: transparent !important; box-shadow: none !important; outline: none !important; }
+    .p-name { font-size: 11.5px; color: #0F172A; line-height: 1.3; }
+    .p-chip { display: inline-block; font-size: 9px; font-weight: 600; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
+    .p-price { font-size: 12px; font-weight: 700; color: #0F172A; flex-shrink: 0; }
+    .paper-total {
+      display: flex; justify-content: space-between;
+      padding-top: 7px; margin-top: 3px;
+      border-top: 1.5px solid #0F172A;
+      font-size: 11.5px; font-weight: 700;
+    }
+
+    /* ==================== REAL-TIME DRAGGABLE 3-DETENT DRAWER ==================== */
+    .detent-drawer {
+      position: absolute;
+      left: 0; right: 0; bottom: 0;
+      height: 52%;
+      background: var(--sheet-bg);
+      border-top: 1px solid var(--border-strong);
+      border-radius: 16px 16px 0 0;
+      box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.34);
+      display: flex;
+      flex-direction: column;
+      z-index: 20;
+      transition: height 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      overflow: hidden;
+    }
+    .detent-drawer.no-anim { transition: none; }
+
+    .drawer-grip {
+      height: 48px;
+      padding: 7px 14px 6px;
+      border-bottom: 1px solid var(--border);
+      cursor: ns-resize;
+      flex-shrink: 0;
+      user-select: none;
+      touch-action: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .drawer-handle {
+      width: 36px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--border-strong);
+      margin: 0 auto;
+    }
+    .drawer-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .drawer-title { font-size: 12.5px; font-weight: 600; color: var(--ink-1); }
+    .detent-pills {
+      display: inline-flex;
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .detent-btn {
+      border: none; background: transparent; color: var(--ink-3);
+      font-size: 10.5px; font-weight: 500;
+      padding: 2px 7px; border-radius: 4px; cursor: pointer;
+    }
+    .detent-btn.active { background: var(--bg-elevated); color: var(--ink-1); font-weight: 600; }
+    [data-theme="porsche"] .detent-btn.active { background: #FFFFFF; color: #111317; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14); }
+
+    .drawer-scroll {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 12px 18px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .drawer-scroll::-webkit-scrollbar { width: 4px; }
+    .drawer-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+
+    /* Sum Check Banner */
+    .sum-alert {
+      display: none;
+      margin-bottom: 9px;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: var(--diy-bg);
+      border: 1px solid var(--diy-border);
+      color: var(--diy);
+      font-size: 11px;
+      line-height: 1.45;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .sum-alert.visible { display: flex; }
+
+    /* Low-Noise Clean Cards (NO strikethrough on titles, short 1-sentence reason, expandable citation!) */
+    .grp-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-3);
+      margin: 2px 2px 6px;
+    }
+
+    .acard {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 11px;
+      padding: 10px 11px;
+      margin-bottom: 8px;
+    }
+    .acard.spotlight { border-color: var(--brand); }
+    .ac-row { display: flex; align-items: flex-start; gap: 9px; }
+    .ac-chk {
+      width: 17px; height: 17px; margin-top: 2px;
+      accent-color: var(--brand); flex-shrink: 0; cursor: pointer;
+    }
+    .ac-main { flex: 1; min-width: 0; }
+    .ac-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; }
+    .ac-name { font-size: 13px; font-weight: 600; color: var(--ink-1); line-height: 1.35; }
+
+    /* Clean Inline Price Editor (no clunky number spinners) */
+    .price-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-1);
+      font-size: 14px;
+      font-weight: 700;
+      padding: 1px 5px;
+      border-radius: 5px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
+    }
+    .price-btn:hover, .price-btn.flag {
+      border-color: var(--diy-border);
+      background: var(--diy-bg);
+      color: var(--diy);
+    }
+    .inline-inp {
+      width: 72px;
+      font-size: 13.5px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1.5px solid var(--brand);
+      background: var(--bg-app);
+      color: var(--ink-1);
+      text-align: right;
+      outline: none;
+    }
+    .inline-inp::-webkit-outer-spin-button,
+    .inline-inp::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+    .ac-sub {
+      margin-top: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .s-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+    .sp-cut { color: var(--cut); background: var(--cut-bg); border-color: var(--cut-border); }
+    .sp-diy { color: var(--diy); background: var(--diy-bg); border-color: var(--diy-border); }
+    .sp-verify { color: var(--verify); background: var(--verify-bg); border-color: var(--verify-border); }
+    .sp-keep { color: var(--keep); background: var(--keep-bg); border-color: var(--keep-border); }
+
+    .ac-fair { font-size: 11px; color: var(--ink-3); }
+    .ac-brief { margin-top: 6px; font-size: 12px; color: var(--ink-2); line-height: 1.48; }
+
+    .ac-warn {
+      margin-top: 6px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: var(--verify-bg);
+      border: 1px solid var(--verify-border);
+      color: var(--verify);
+      font-size: 11px;
+    }
+
+    /* Progressive Disclosure: Evidence & Confidence tucked cleanly inside toggle */
+    details.ac-more { margin-top: 6px; }
+    details.ac-more summary {
+      list-style: none;
+      font-size: 11px;
+      color: var(--ink-3);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    details.ac-more summary::-webkit-details-marker { display: none; }
+    .ac-more-body {
+      margin-top: 6px;
+      padding: 7px 9px;
+      border-radius: 7px;
+      background: var(--bg-elevated);
+      font-size: 11px;
+      color: var(--ink-2);
+      line-height: 1.5;
+    }
+
+    /* Collapsed Normal Items Strip (Dynamic Expand/Collapse Text!) */
+    details.normal-fold {
+      margin-top: 6px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--bg-surface);
+      overflow: hidden;
+    }
+    details.normal-fold summary {
+      list-style: none;
+      padding: 9px 11px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--ink-2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      cursor: pointer;
+    }
+    details.normal-fold summary::-webkit-details-marker { display: none; }
+    details.normal-fold .lbl-close { display: none; }
+    details.normal-fold[open] .lbl-open { display: none; }
+    details.normal-fold[open] .lbl-close { display: inline; }
+
+    /* Sticky Bottom Dock (De-duplicated — zero repeated savings number!) */
+    .report-dock {
+      height: 58px;
+      background: var(--nav-bg);
+      border-top: 1px solid var(--border);
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+      z-index: 26;
+    }
+    .dock-cta {
+      height: 38px;
+      padding: 0 16px;
+      border: none;
+      border-radius: 10px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 13px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      box-shadow: 0 4px 14px var(--brand-glow);
+    }
+
+    .home-indicator-wrap {
+      height: 18px;
+      background: var(--nav-bg);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      z-index: 30;
+    }
+    .home-indicator { width: 120px; height: 4px; border-radius: 999px; background: var(--ink-3); opacity: 0.55; }
+
+    /* ==================== MODAL SHEETS ==================== */
+    .sheet-mask {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+      z-index: 60;
+      align-items: flex-end;
+    }
+    .sheet-mask.open { display: flex; }
+    .modal-sheet {
+      width: 100%;
+      max-height: 86%;
+      background: var(--sheet-bg);
+      border-top: 1px solid var(--border-strong);
+      border-radius: 20px 20px 0 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      animation: up 0.2s ease-out;
+    }
+    @keyframes up { from { transform: translateY(28px); opacity: 0.7; } to { transform: translateY(0); opacity: 1; } }
+    .ms-head {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--ink-1);
+    }
+    .ms-close {
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      color: var(--ink-2);
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .ms-body { padding: 14px 16px 22px; overflow-y: auto; }
+
+    /* Mode Tabs inside Unified Camera Sheet (单页拍单 | 多页连拍 | 相册选图) */
+    .seg-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      background: var(--bg-app);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 3px;
+      gap: 3px;
+      margin-bottom: 11px;
+    }
+    .seg-opt {
+      border: none; background: transparent;
+      height: 30px; border-radius: 6px;
+      font-size: 12px; font-weight: 600; color: var(--ink-3); cursor: pointer;
+    }
+    .seg-opt.active { background: var(--bg-elevated); color: var(--ink-1); }
+
+    .custom-file-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-elevated);
+      color: var(--ink-1);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .custom-file-btn input { display: none; }
+
+    #brushCanvas {
+      width: 100%;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      touch-action: none;
+      cursor: crosshair;
+      display: block;
+    }
+
+    .script-tele {
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 11px;
+      padding: 13px;
+      font-size: 14.5px;
+      font-weight: 500;
+      color: var(--ink-1);
+      line-height: 1.65;
+    }
+    .ms-primary-btn {
+      margin-top: 12px;
+      width: 100%;
+      height: 42px;
+      border: none;
+      border-radius: 10px;
+      background: var(--brand);
+      color: #FFFFFF;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 4px 14px var(--brand-glow);
+    }
+
+    details.reb-card {
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      background: var(--bg-surface);
+      margin-top: 8px;
+      overflow: hidden;
+    }
+    details.reb-card summary {
+      list-style: none;
+      padding: 9px 11px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-1);
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    details.reb-card summary::-webkit-details-marker { display: none; }
+    .reb-body { padding: 9px 11px; border-top: 1px solid var(--border); font-size: 12px; color: var(--ink-2); line-height: 1.55; }
+
+    /* True 9:16 Vertical Poster Preview */
+    .poster-9-16 {
+      width: 248px;
+      min-height: 360px;
+      margin: 0 auto;
+      background: #0B0D11;
+      border: 1px solid #2A303C;
+      border-radius: 14px;
+      padding: 18px 16px;
+      color: #F8FAFC;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: relative;
+      overflow: hidden;
+    }
+    .poster-9-16::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0; height: 3px;
+      background: var(--brand);
+    }
+
+    .app-toast {
+      position: absolute;
+      bottom: 80px;
+      left: 50%;
+      transform: translateX(-50%) translateY(8px);
+      background: #0F172A;
+      border: 1px solid #334155;
+      color: #FFFFFF;
+      font-size: 11.5px;
+      padding: 6px 13px;
+      border-radius: 999px;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 95;
+    }
+    .app-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+
+  <!-- Compact Stage Control Bar -->
+  <div class="stage-bar">
+    <div class="stage-group">
+      <span class="stage-label">赛车配色：</span>
+      <button class="stage-btn active" data-theme-btn="ferrari"><span class="swatch" style="background:#E11D2E"></span>法拉利碳纤红</button>
+      <button class="stage-btn" data-theme-btn="porsche"><span class="swatch" style="background:#E2E5EB;border:1px solid #D5001C"></span>保时捷竞速银(强光浅色)</button>
+    </div>
+    <div class="stage-group">
+      <span class="stage-label">交互演练：</span>
+      <button class="stage-btn active" id="stageHomeBtn">首页</button>
+      <button class="stage-btn" id="stageScanBtn">3步扫描</button>
+      <button class="stage-btn" id="stageSumErrBtn">触发合计偏差</button>
+      <button class="stage-btn" id="stageFallbackBtn">低置信降级</button>
+    </div>
+  </div>
+
+  <!-- Phone Device Frame -->
+  <div class="phone-bezel">
+    <div class="phone-screen">
+      <div class="ios-status-bar">
+        <span class="tabular">22:13</span>
+        <div class="dynamic-island"></div>
+        <div style="display:flex;align-items:center;gap:5px;font-size:11px">
+          <span>5G</span>
+          <svg width="20" height="10" viewBox="0 0 24 12" fill="none"><rect x="1" y="1" width="18" height="10" rx="2.5" stroke="currentColor" stroke-width="1.5"/><rect x="3" y="3" width="13" height="6" rx="1" fill="currentColor"/><path d="M21 4v4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </div>
+      </div>
+
+      <!-- ==================== SCREEN 1: HOME ==================== -->
+      <section class="screen active" id="screenHome">
+        <div class="home-scroll">
+          <div class="cs-topbar">
+            <div class="cs-brand">
+              <div class="cs-logo">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+              </div>
+              <span class="cs-name">QuoteRazor</span>
+            </div>
+            <span class="cs-pill">单方车主立场</span>
+          </div>
+
+          <!-- Garage Context Capsule -->
+          <div class="garage-bar" id="openGarageBtn">
+            <div class="garage-left">
+              <span class="garage-dot"></span>
+              <div>
+                <div class="garage-car" id="homeCarName">丰田卡罗拉 1.2T · 小保养节点</div>
+                <div class="garage-meta tabular" id="homeCarMeta">20,410 km · 1.5年 · 普通合资燃油</div>
+              </div>
+            </div>
+            <span class="garage-btn">切车型</span>
+          </div>
+
+          <!-- De-duplicated 4-Icon Action Grid (Distinct from Camera FAB!) -->
+          <div class="action-grid">
+            <button class="action-cell" id="actDocBtn">
+              <div class="action-icon accent">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 12 15 15"/></svg>
+              </div>
+              <span class="action-label">文档导入</span>
+            </button>
+            <button class="action-cell" id="actCycleBtn">
+              <div class="action-icon">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+              </div>
+              <span class="action-label">保养周期查</span>
+            </button>
+            <button class="action-cell" id="actPriceLookupBtn">
+              <div class="action-icon">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              </div>
+              <span class="action-label">单项比价查</span>
+            </button>
+            <button class="action-cell" id="actBuyCarBtn">
+              <span class="v2-tag">V2</span>
+              <div class="action-icon" style="opacity:0.6">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+              </div>
+              <span class="action-label">购车预算</span>
+            </button>
+          </div>
+
+          <!-- Compact Savings KPI -->
+          <div class="savings-hero">
+            <div>
+              <div class="sh-k">真实体验样单累计可拦截水分</div>
+              <div class="sh-v tabular">¥3,540</div>
+            </div>
+            <div class="sh-r">
+              <div>3 份真实车型单</div>
+              <div style="font-size:10px;color:var(--ink-3);font-weight:400;margin-top:2px">点任意单据即刻体验</div>
+            </div>
+          </div>
+
+          <!-- Recent Documents -->
+          <div class="sec-head">
+            <span class="sec-title">最近审单 · 真实样单</span>
+            <span class="sec-sub">无云存储 · 阅后即焚</span>
+          </div>
+          <div class="doc-list" id="homeDocList"></div>
+        </div>
+
+        <!-- Bottom Tab Bar + Unified Center Camera FAB -->
+        <nav class="cs-bottom-bar">
+          <button class="tab-item active">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <span>首页</span>
+          </button>
+          <button class="tab-item" id="navSampleTab">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>审单</span>
+          </button>
+          <div class="fab-slot">
+            <button class="camera-fab" id="centerCameraFab" title="拍照 / 连拍 / 相册选图">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </button>
+          </div>
+          <button class="tab-item" id="navRebTab">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>反击库</span>
+          </button>
+          <button class="tab-item" id="navGarageTab">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>车况</span>
+          </button>
+        </nav>
+      </section>
+
+      <!-- ==================== SCREEN 2: 3-STEP LASER SCANNING (REAL DATA SYNCED) ==================== -->
+      <section class="screen" id="screenScan">
+        <div class="scan-screen">
+          <div style="font-size:12px;color:#94A3B8;letter-spacing:0.06em">QUOTERAZOR · 实时视觉审计</div>
+          <div class="scan-frame">
+            <div class="laser-line"></div>
+            <div id="scanPaperTitle" style="font-size:11px;font-weight:700;text-align:center;border-bottom:1px solid #0F172A;padding-bottom:5px;margin-bottom:6px">4S 保养预估单</div>
+            <div style="font-size:9.5px;color:#64748B;margin-bottom:8px">车牌：████████ · 手机：████████</div>
+            <div id="scanRowsBox" style="display:flex;flex-direction:column;gap:6px"></div>
+          </div>
+          <div class="step-list">
+            <div class="step-row" id="scanStep1"><span class="step-dot">1</span><span>提取工单明细与坐标 · 自动遮蔽车牌</span></div>
+            <div class="step-row" id="scanStep2"><span class="step-dot">2</span><span>比对大小保养周期与基准行情</span></div>
+            <div class="step-row" id="scanStep3"><span class="step-dot">3</span><span>金额合计自检 · 生成现场砍价话术</span></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== SCREEN 3: REPORT (DRAGGABLE PAPER + REAL-TIME DRAGGABLE DRAWER) ==================== -->
+      <section class="screen" id="screenReport">
+        <header class="rep-nav">
+          <button class="rep-nav-btn" id="repBackBtn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>首页</span>
+          </button>
+          <span class="rep-nav-title" id="repNavTitle">丰田卡罗拉 · 审计单</span>
+          <div class="rep-nav-actions">
+            <!-- Discrete PM Eval Debug Button (out of C-end user's way, 1-click for PM interviews!) -->
+            <button class="icon-pill-btn" id="openPmSheetBtn" title="查看 PM 评测轨迹与单次成本">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>评测</span>
+            </button>
+            <button class="icon-pill-btn" id="repShareBtn">战报</button>
+          </div>
+        </header>
+
+        <!-- Low-Noise KPI Bar -->
+        <div class="rep-kpi">
+          <div>
+            <div class="kpi-meta" id="repMetaLine">小保养节点 · 20,410 km · 1.5年</div>
+            <div class="kpi-nums">
+              <span class="kpi-net tabular" id="repNet">¥480</span>
+              <span class="kpi-orig tabular" id="repOrig">原单 ¥1,860</span>
+            </div>
+          </div>
+          <div class="kpi-save-box">
+            <div class="kpi-save-k">净省（含自购差价）</div>
+            <div class="kpi-save-v tabular" id="repSave">¥1,330–1,355</div>
+          </div>
+        </div>
+
+        <!-- Split Stage: Draggable Receipt Canvas + Real-Time Draggable Drawer -->
+        <div class="split-stage" id="splitStage">
+          <!-- Top Receipt Layer (Supports wheel scroll AND press-and-drag up/down!) -->
+          <div class="receipt-layer" id="receiptLayer">
+            <div class="receipt-tools">
+              <div style="display:flex;gap:5px">
+                <label class="r-pill">
+                  <input type="checkbox" id="rMaskPii" checked />
+                  <span>隐私毛玻璃</span>
+                </label>
+                <button class="r-pill" id="rSymptomBtn">有异响/故障灯？</button>
+              </div>
+              <span style="font-size:10.5px;color:var(--ink-3)">可按住原单上下拖动</span>
+            </div>
+
+            <div class="fallback-strip" id="rFallbackStrip">
+              <strong>低置信降级：</strong>照片透视畸变或反光（置信度 0.48），已关闭叠框防错位，请上拉清单核价。
+            </div>
+
+            <div class="paper-sheet" id="rPaper"></div>
+          </div>
+
+          <!-- Bottom Continuous-Drag 3-Detent Drawer (NEVER clips behind top header!) -->
+          <div class="detent-drawer" id="detentDrawer">
+            <div class="drawer-grip" id="drawerGrip">
+              <div class="drawer-handle"></div>
+              <div class="drawer-bar">
+                <span class="drawer-title" id="drawerHeading">待处理 4 项</span>
+                <div class="detent-pills">
+                  <button class="detent-btn" data-detent="peek">看原单</button>
+                  <button class="detent-btn active" data-detent="half">同屏</button>
+                  <button class="detent-btn" data-detent="full">全屏</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="drawer-scroll" id="drawerScroll">
+              <div class="sum-alert" id="sumAlert">
+                <span id="sumAlertTxt"></span>
+                <button class="icon-pill-btn" id="autoFixSumBtn">恢复</button>
+              </div>
+              <div id="drawerCards"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- De-duplicated Sticky Bottom Dock -->
+        <div class="report-dock">
+          <div>
+            <div style="font-size:13px;font-weight:600;color:var(--ink-1)" id="dockLeftMain">已勾选删减 / 替换 4 项</div>
+            <div style="font-size:11px;color:var(--ink-3)" id="dockLeftSub">店内当场少付 ¥1,380</div>
+          </div>
+          <button class="dock-cta" id="openTeleBtn">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>现场沟通提词器</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="home-indicator-wrap"><div class="home-indicator"></div></div>
+
+      <!-- ==================== SHEETS ==================== -->
+      <!-- 1. Unified Camera / Scan Sheet (单页拍单 | 多页连拍 | 相册选图) -->
+      <div class="sheet-mask" id="cameraSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>拍照扫描 · 端前涂抹隐私</span>
+            <button class="ms-close" data-close="cameraSheet">取消</button>
+          </div>
+          <div class="ms-body">
+            <div class="seg-3" id="camModeBar">
+              <button class="seg-opt active" data-cam-mode="single">单页拍单</button>
+              <button class="seg-opt" data-cam-mode="multi">多页连拍</button>
+              <button class="seg-opt" data-cam-mode="album">相册选图</button>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;gap:8px">
+              <label class="custom-file-btn">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                <span id="camPickLabel">选择工单照片</span>
+                <input type="file" id="camFileInput" accept="image/*" />
+              </label>
+              <button class="ms-close" id="capResetBrush">重置涂抹</button>
+            </div>
+            <canvas id="brushCanvas" width="340" height="196"></canvas>
+            <div style="font-size:11px;color:var(--ink-3);margin-top:6px" id="camModeHint">连续滑动涂抹可完全遮蔽车牌/手机号，本地处理不上传原像素</div>
+            <button class="ms-primary-btn" id="camStartBtn">开始 3 步激光扫描审计</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. Dedicated Document Import Sheet (PDF / 微信电子报价单) -->
+      <div class="sheet-mask" id="docImportSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>导入微信电子报价单 / PDF</span>
+            <button class="ms-close" data-close="docImportSheet">取消</button>
+          </div>
+          <div class="ms-body">
+            <p style="font-size:12px;color:var(--ink-2);line-height:1.55;margin-bottom:12px">
+              适配 4S 店售后直接通过微信发送的 PDF 预估单、Word 清单或长图，无需打印拍照，直接解析明细并剥离个人隐私字段。
+            </p>
+            <label class="custom-file-btn" style="width:100%;justify-content:center;padding:18px 12px;border-style:dashed">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span id="docFileName">点击选择 PDF / 电子文档（或用示例 PDF 演示）</span>
+              <input type="file" id="docFileInput" accept=".pdf,.doc,.docx,image/*" />
+            </label>
+            <button class="ms-primary-btn" id="docStartBtn">解析电子报价单并开始审计</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3. Pre-Visit Maintenance Cycle Lookup Sheet (进店前查保养周期) -->
+      <div class="sheet-mask" id="cycleSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>进店前速查 · 本次只需做什么</span>
+            <button class="ms-close" data-close="cycleSheet">关闭</button>
+          </div>
+          <div class="ms-body">
+            <div class="seg-3" id="cycleTierBar">
+              <button class="seg-opt active" data-ctier="mainstream">普通燃油</button>
+              <button class="seg-opt" data-ctier="luxury">豪华 BBA</button>
+              <button class="seg-opt" data-ctier="ev">纯电新能源</button>
+            </div>
+            <div id="cycleResultBox" style="background:var(--bg-surface);border:1px solid var(--border);border-radius:11px;padding:12px;font-size:12px;color:var(--ink-2);line-height:1.65"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4. Negotiation Teleprompter Sheet (MVP v1 clean, V1.5 chatbox in PRD) -->
+      <div class="sheet-mask" id="teleSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>现场沟通提词器</span>
+            <button class="ms-close" data-close="teleSheet">关闭</button>
+          </div>
+          <div class="ms-body">
+            <div class="seg-3" id="toneBar">
+              <button class="seg-opt active" data-tone="gentle">温和体面</button>
+              <button class="seg-opt" data-tone="insider">礼貌内行</button>
+              <button class="seg-opt" data-tone="firmLegal">法规硬刚</button>
+            </div>
+            <div class="script-tele" id="teleText"></div>
+            <button class="ms-primary-btn" id="copyTeleBtn">一键复制 / 照读砍价话术</button>
+            <div style="margin-top:14px;font-size:11.5px;font-weight:600;color:var(--ink-3)">顾问常见恐吓 1 句话反击</div>
+            <div id="rebContainer"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5. Garage Context Sheet -->
+      <div class="sheet-mask" id="garageSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>切换真实车型样单 / 车况</span>
+            <button class="ms-close" data-close="garageSheet">关闭</button>
+          </div>
+          <div class="ms-body" style="display:flex;flex-direction:column;gap:8px">
+            <button class="ms-close" style="text-align:left;padding:10px 12px;border-radius:9px" data-pick-car="corolla">丰田卡罗拉 1.2T · 2万km / 1.5年（小保养）</button>
+            <button class="ms-close" style="text-align:left;padding:10px 12px;border-radius:9px" data-pick-car="bmw">宝马 325Li · 4.2万km / 3年（大保养）</button>
+            <button class="ms-close" style="text-align:left;padding:10px 12px;border-radius:9px" data-pick-car="byd">比亚迪元 PLUS · 3.1万km / 2年（纯电）</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 6. True 9:16 Vertical Share Poster Sheet (Strict Math Consistency!) -->
+      <div class="sheet-mask" id="shareSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>9:16 脱敏防宰战报（适配小红书）</span>
+            <button class="ms-close" data-close="shareSheet">关闭</button>
+          </div>
+          <div class="ms-body">
+            <div class="poster-9-16" id="sharePoster"></div>
+            <button class="ms-primary-btn" id="copyShareBtn">复制小红书避坑晒单文案</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 7. PM Eval Telemetry Sheet (Hidden from C-end list, 1-click from top bar!) -->
+      <div class="sheet-mask" id="pmSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>PM 评测轨迹与单次成本透视</span>
+            <button class="ms-close" data-close="pmSheet">关闭</button>
+          </div>
+          <div class="ms-body" id="pmSheetBody"></div>
+        </div>
+      </div>
+
+      <!-- 8. Standalone Rebuttal & Regulation Library Sheet (Decoupled from Audit Report!) -->
+      <div class="sheet-mask" id="rebuttalLibSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>4S 常见恐吓反击与法规库</span>
+            <button class="ms-close" data-close="rebuttalLibSheet">关闭</button>
+          </div>
+          <div class="ms-body">
+            <div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px" id="rebFilterBar">
+              <button class="icon-pill-btn active" data-rf="all" style="background:var(--brand);color:#FFF;border-color:var(--brand)">全部</button>
+              <button class="icon-pill-btn" data-rf="warranty">脱保恐吓</button>
+              <button class="icon-pill-btn" data-rf="clean">清洗套餐</button>
+              <button class="icon-pill-btn" data-rf="parts">刹车/火花塞</button>
+              <button class="icon-pill-btn" data-rf="ev">新能源</button>
+            </div>
+            <div id="standaloneRebList"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 9. Single-Item Fair Price Lookup Sheet (Home Grid Utility — Zero Overlap!) -->
+      <div class="sheet-mask" id="priceLookupSheet">
+        <div class="modal-sheet">
+          <div class="ms-head">
+            <span>单项比价速查（防顾问口头虚报）</span>
+            <button class="ms-close" data-close="priceLookupSheet">关闭</button>
+          </div>
+          <div class="ms-body">
+            <input type="text" id="priceSearchInp" placeholder="搜项目名，如：空调滤芯、积碳、刹车油、火花塞..." style="width:100%;height:36px;padding:0 11px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg-app);color:var(--ink-1);font-size:12.5px;margin-bottom:10px;outline:none" />
+            <div id="priceLookupList" style="display:flex;flex-direction:column;gap:8px"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="app-toast" id="appToast">已复制</div>
+    </div>
+  </div>
+
+  <script>
+    const SAMPLES = {
+      corolla: {
+        dealer: "广汽丰田授权经销店 · 保养预估单",
+        docNo: "WO-20261204-0819",
+        date: "2026/12/04",
+        pages: 1,
+        plate: "沪A·69K2E",
+        owner: "林思远",
+        phone: "139-1842-7731",
+        vehicle: "丰田卡罗拉 1.2T",
+        mileageText: "20,410 km · 1.5年",
+        stageChip: "小保养节点",
+        tierChip: "普通合资燃油",
+        printedTotal: 1860,
+        telemetry: { s1: "gemini-2.5-flash (1.38s)", s2: "deepseek-v3 (2.14s)", tokens: "3,420 in / 1,680 out", kb: "基准库 5/5 · 联网 0 次", cost: "¥0.036", total: "3.52s" },
+        items: [
+          { id: "c1", seq: 1, name: "原厂 0W-20 全合成机油+机滤（含工时）", quoted: 480, fairMin: 400, fairMax: 600, verdict: "standard_keep", brief: "2万公里小保养核心必做项，报价处于合理区间。", detail: "依据：保养手册周期 · 市场基准库（合资 4S 常规 400–600 元）· 高置信（OCR 0.98）", isSafety: false },
+          { id: "c2", seq: 2, name: "发动机内部深度清洗套餐", quoted: 520, fairMin: 0, fairMax: 0, verdict: "suggest_cut", brief: "2万公里常规免做，非手册项且强清洗剂反有伤油封风险。", detail: "依据：国标 GB/T 18344 · 别名对齐 [engine_internal_flush] · 高置信", isSafety: true, symBrief: "已触发安全熔断：存在抖动/故障灯时，请先索要故障码或内窥镜照片核实（合理价 150–300 元）。" },
+          { id: "c3", seq: 3, name: "节气门及进气道雾化除碳", quoted: 420, fairMin: 0, fairMax: 0, verdict: "suggest_cut", brief: "怠速平稳、无加速无力时无需清洗，外店清洗仅 80–120 元。", detail: "依据：行业实证 · 市场基准库 [throttle_clean] · 高置信", isSafety: true, symBrief: "已触发安全熔断：请让技师展示节气门脏污实拍照片后再决定（合理工时 80–150 元）。" },
+          { id: "c4", seq: 4, name: "三元催化免拆深度养护剂", quoted: 260, fairMin: 0, fairMax: 0, verdict: "suggest_cut", brief: "无排放故障灯报警无需添加剂，劣质药水易堵颗粒捕捉器。", detail: "依据：保养手册周期 · 基准库 [catalytic_clean] · 高置信", isSafety: false },
+          { id: "c5", seq: 5, name: "空调管路臭氧杀菌 + 空调滤芯", quoted: 180, fairMin: 25, fairMax: 50, verdict: "negotiate_or_diy", brief: "90% 异味换滤芯即可解决，自购活性炭滤芯仅 25–50 元。", detail: "依据：市场基准库（电商/途虎公开价）· 高置信", isSafety: false }
+        ],
+        rebuttals: [
+          { claim: "“2万公里不洗油路积碳，直喷车会拉缸！”", reply: "“麻烦翻下《保养手册》哪页强制规定 2 万公里洗油路？或者拿出内窥镜照片，没实测证据只换机油机滤。”", basis: "国标 GB/T 18344 · 手册未列明项均非强制" },
+          { claim: "“不做店里养护套餐，后面出问题算脱保！”", reply: "“《汽车三包规定》第三十二条明确禁止限制自主保养。如果您坚持不做附加项就脱保，请出具盖章书面说明。”", basis: "《汽车三包规定》第三十二条、《机动车维修管理规定》第五条" }
+        ]
+      },
+      bmw: {
+        dealer: "华晨宝马授权 4S 中心 · 维保报价单",
+        docNo: "BM-20261202-4412",
+        date: "2026/12/02",
+        pages: 2,
+        plate: "京N·3B81M",
+        owner: "周明轩",
+        phone: "186-0091-4520",
+        vehicle: "宝马 325Li",
+        mileageText: "42,300 km · 3年",
+        stageChip: "大保养窗口",
+        tierChip: "豪华品牌 BBA",
+        printedTotal: 4680,
+        telemetry: { s1: "gemini-2.5-flash (1.52s)", s2: "deepseek-v3 (2.41s)", tokens: "3,890 in / 1,920 out", kb: "基准库 4/5 · 按需联网 1 次", cost: "¥0.058", total: "3.93s" },
+        items: [
+          { id: "b1", seq: 1, name: "原厂 0W-30 机油+机滤+工时", quoted: 1280, fairMin: 1000, fairMax: 1500, verdict: "standard_keep", brief: "豪华品牌 4S 常规小保养合理区间，建议保留。", detail: "依据：保养手册 · 豪华档基准库（1,000–1,500 元）· 高置信", isSafety: false },
+          { id: "b2", seq: 2, name: "制动液（刹车油）更换含工时", quoted: 680, fairMin: 260, fairMax: 480, verdict: "verify_evidence", brief: "勿轻信变红检测笔，要求电子仪测含水量 >3% 再换（专修 260–480 元）。", detail: "依据：安全件强制熔断 + 含水量标准 · 同步提供合理参考价 · 高置信", isSafety: true },
+          { id: "b3", seq: 3, name: "原厂铱金火花塞一套（4支）", quoted: 1460, fairMin: 400, fairMax: 680, verdict: "verify_evidence", brief: "铱金塞寿命 6–10 万公里，电极微黑正常，要求看旧件是否真烧蚀。", detail: "依据：按需联网核价（博世/NGK 专修 400–680 元）· 中置信（工时浮动 ±15%）", isSafety: true },
+          { id: "b4", seq: 4, name: "原厂空调滤 + 空气滤芯含工时", quoted: 780, fairMin: 140, fairMax: 240, verdict: "negotiate_or_diy", brief: "4S 溢价超 3 倍，网购曼牌/马勒同规格双滤仅 140–240 元。", detail: "依据：市场基准库 · 高置信", isSafety: false },
+          { id: "b5", seq: 5, name: "原厂快乐跑(2瓶)+润滑保护剂", quoted: 480, fairMin: 60, fairMax: 120, verdict: "suggest_cut", brief: "店内售价为电商巴斯夫原液 4 倍，润滑保护剂非手册项。", detail: "依据：市场基准库 · 高置信", isSafety: false }
+        ],
+        rebuttals: [
+          { claim: "变红检测笔：“刹车油含水量超标，不换刹不住！”", reply: "“麻烦用数字专业含水量仪当面测百分比，低于 2.5% 且脚感正常先不换，超 3% 再换。”", basis: "制动液客观更换标准为含水量 >= 3%" },
+          { claim: "“宝马 4 万公里火花塞发黑必须全换！”", reply: "“铱金火花塞正常能跑 6 万公里以上，无烧蚀抖动不急着提前报废。”", basis: "铱金火花塞寿命规律 · 三包因果原则" }
+        ]
+      },
+      byd: {
+        dealer: "比亚迪王朝授权服务店 · 新能源预估单",
+        docNo: "EV-20261205-1103",
+        date: "2026/12/05",
+        pages: 1,
+        plate: "粤B·D8829F",
+        owner: "何嘉宁",
+        phone: "135-9021-6648",
+        vehicle: "比亚迪元 PLUS 纯电",
+        mileageText: "31,200 km · 2年",
+        stageChip: "纯电常规",
+        tierChip: "新能源纯电",
+        printedTotal: 1420,
+        telemetry: { s1: "gemini-2.5-flash (1.29s)", s2: "deepseek-v3 (1.98s)", tokens: "3,180 in / 1,640 out", kb: "基准库 4/4 · 联网 0 次", cost: "¥0.034", total: "3.27s" },
+        items: [
+          { id: "e1", seq: 1, name: "新能源常规安全点检工时", quoted: 180, fairMin: 120, fairMax: 240, verdict: "standard_keep", brief: "基础点检合理，强烈建议保留以确保商业「三电终身质保」无争议。", detail: "依据：保养手册 · 提醒区分法定三包与商业终身质保回店协议 · 高置信", isSafety: false },
+          { id: "e2", seq: 2, name: "三电高压深度诊断 + 车机调试", quoted: 480, fairMin: 0, fairMax: 0, verdict: "suggest_cut", brief: "基础点检已含读码与常规检测，属巧立名目高额工时。", detail: "依据：新能源规则库 · 高置信", isSafety: false },
+          { id: "e3", seq: 3, name: "空调蒸发箱可视化深度除味", quoted: 420, fairMin: 30, fairMax: 50, verdict: "suggest_cut", brief: "无霉味无需深度除味，自行 35 元换 HEPA 空调滤芯即可。", detail: "依据：市场基准库 · 高置信", isSafety: false },
+          { id: "e4", seq: 4, name: "提前更换电池/电机专用冷却液", quoted: 340, fairMin: 200, fairMax: 350, verdict: "verify_evidence", brief: "主流纯电周期多为 4 年/8 万公里，请核对随车手册再定。", detail: "依据：手册周期核验 · 中置信（各品牌周期 2–4 年有差异）", isSafety: true }
+        ],
+        rebuttals: [
+          { claim: "“不做 480 元三电深度诊断，电池不给终身质保！”", reply: "“我按随车《保养手册》做 180 元常规点检，手册无此 480 元加项，额外项目全部取消。”", basis: "商业终身质保仅要求履行手册载明基础保养" }
+        ]
+      }
+    };
+
+    const CYCLE_GUIDES = {
+      mainstream: `<strong>普通合资/国产燃油（10–25万）</strong><br/>· <strong>小保养（每 5k–1万km 或 1年）</strong>：只需换机油 + 机滤，合理价 <strong>400–800 元</strong>。<br/>· <strong>大保养（4–6万km 或 3–4年）</strong>：增核空滤/空调滤（可自购）、刹车油（测含水量 >3% 再换）、火花塞（铱金 6万km+）。合理价 <strong>1,500–3,000 元</strong>。<br/>· <strong>高频必砍</strong>：发动机内部清洗、节气门雾化除碳、空调臭氧杀菌。`,
+      luxury: `<strong>豪华品牌 BBA 等（30万+）</strong><br/>· <strong>小保养（每 1万km 或 1年）</strong>：机油(6–7L) + 机滤，4S 合理价 <strong>1,000–1,800 元</strong>。<br/>· <strong>大保养（4–6万km 或 3–4年）</strong>：合理价 <strong>5,000–8,000 元</strong>。空滤/空调滤可自购曼牌/马勒省下 60%。<br/>· <strong>防坑重点</strong>：拒绝变红检测笔催换刹车油，拒绝 3–4 万公里以“发黑”提前换铱金火花塞。`,
+      ev: `<strong>新能源纯电车型</strong><br/>· <strong>常规保养（每 1–2万km 或 1年）</strong>：彻底无机油机滤，仅常规三电点检 + 空调滤芯，合理价 <strong>200–500 元</strong>。<br/>· <strong>大保养（4–6万km）</strong>：减速器齿轮油 + 制动液 + 冷却液核查，合理价 <strong>800–1,500 元</strong>。<br/>· <strong>重要权衡</strong>：基础点检建议按时回店以保商业「三电终身质保」，但坚决拒绝高价三电调试费与底盘护甲。`
+    };
+
+    const STANDALONE_REBUTTALS = [
+      { cat: "warranty", claim: "“不在店里做/不做附加养护套餐，以后出故障算脱保！”", reply: "“《汽车三包规定》第三十二条和《机动车维修管理规定》第五条明确禁止限制车主自主保养。如果您坚持说不做非手册加项就脱保，请出具盖公章的书面拒保说明，我直接打 12315 核实。”", basis: "《家用汽车产品修理更换退货责任规定》第三十二条、《机动车维修管理规定》第五条" },
+      { cat: "clean", claim: "“2万公里必须做发动机内部清洗和油路除碳，不然直喷车会拉缸！”", reply: "“麻烦翻一下随车《保养手册》哪一页强制要求 2 万公里洗油路和进气道？或者把内窥镜照片和故障码拿给我看，没实测证据我只按手册做基础项。”", basis: "国标 GB/T 18344 · 随车《保养手册》未列明项均非强制" },
+      { cat: "parts", claim: "拿变红检测笔：“满 2 年刹车油含水量严重超标，不换高速刹不住！”", reply: "“简易检测笔误差极大，麻烦用电子数字含水量检测仪当面测具体百分比。低于 2.5% 且脚感正常先不换，超过 3% 我再换。”", basis: "制动液行业客观更换标准：专业仪器含水量 >= 3%" },
+      { cat: "parts", claim: "“才跑 3 万公里火花塞发黑，必须一套全换！”", reply: "“铂金/铱金火花塞正常能开 6–10 万公里，燃烧发黑是正常痕迹。麻烦拆旧件给我看有没有电极烧蚀，只要不抖动加速正常我先按手册跑。”", basis: "铱金/铂金火花塞标准寿命规律" },
+      { cat: "ev", claim: "“新能源不做 480 元三电高压深度诊断，电池衰减不给终身质保！”", reply: "“商业终身质保只要求履行随车《保养手册》载明的定期基础保养，不包含门店自设的高价深度调试费；麻烦确认基础点检已含常规读码，额外加项我都取消。”", basis: "区分法定三包与商业终身质保手册约定边界" }
+    ];
+
+    const PRICE_BENCHMARKS = [
+      { name: "小保养（全合成机油+机滤+工时）", shop: "¥600–1,500", fair: "¥300–600", tag: "手册常规", verdict: "standard_keep", tip: "合资 4S 约 400–800 元、豪华 BBA 约 1,000–1,800 元属正常，出保后外店性价比高。" },
+      { name: "空调滤芯（含更换工时）", shop: "¥150–400", fair: "¥25–50", tag: "可自购", verdict: "negotiate_or_diy", tip: "副驾手套箱徒手 3 分钟即可自换，4S 店工时+配件普遍溢价 4–8 倍。" },
+      { name: "空气滤芯（含更换工时）", shop: "¥100–300", fair: "¥20–45", tag: "可自购", verdict: "negotiate_or_diy", tip: "机舱卡扣开盖即可自行替换，常规无需在 4S 付高额工时。" },
+      { name: "发动机内部 / 进气道积碳清洗", shop: "¥500–1,500", fair: "¥0（免做）", tag: "建议删减", verdict: "suggest_cut", tip: "6 万公里内无怠速抖动或故障码无需清洗，强药水反有伤油封风险。" },
+      { name: "空调蒸发箱臭氧杀菌除味", shop: "¥300–800", fair: "¥30（换滤芯）", tag: "建议删减", verdict: "suggest_cut", tip: "90% 异味仅需 30 元自换活性炭滤芯解决，店内杀菌喷雾治标不治本。" },
+      { name: "制动液（刹车油）更换", shop: "¥400–800", fair: "¥200–450", tag: "需索证核实", verdict: "verify_evidence", tip: "安全件不可盲砍！要求电子仪测含水量 >= 3% 再按合理价更换。" },
+      { name: "原厂铱金火花塞一套（4支）", shop: "¥900–1,600", fair: "¥350–680", tag: "需索证核实", verdict: "verify_evidence", tip: "铱金塞正常可用 6–10 万公里，微黑属正常，要求看旧件是否真烧蚀。" },
+      { name: "新能源三电深度调试 / 底盘护甲", shop: "¥480–2,000", fair: "¥0（免做）", tag: "建议删减", verdict: "suggest_cut", tip: "基础点检已含常规读码，原厂已有防撞护板，警惕额外包覆影响电池散热。" }
+    ];
+
+    const ICONS = {
+      suggest_cut: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="12" cy="12" r="10"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`,
+      negotiate_or_diy: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>`,
+      verify_evidence: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>`,
+      standard_keep: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="20 6 9 17 4 12"/></svg>`,
+      lock: `<svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+      edit: `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`
+    };
+
+    let currentKey = "corolla";
+    let checkedMap = {};
+    let editedPrices = {};
+    let editingPriceId = null;
+    let spotlightId = null;
+    let currentTone = "gentle";
+    let maskPii = true;
+    let symptomActive = false;
+    let fallbackMode = false;
+    let currentDetent = "half";
+
+    function getPrice(item) { return editedPrices[item.id] !== undefined ? editedPrices[item.id] : item.quoted; }
+    function getVerdict(item) { return (symptomActive && item.isSafety && item.verdict === "suggest_cut") ? "verify_evidence" : item.verdict; }
+    function vMeta(v) {
+      if (v === "suggest_cut") return { label: "建议删减", sp: "sp-cut", hl: "hl-cut", chipBg: "#FEF2F2", chipFg: "#B91C1C" };
+      if (v === "negotiate_or_diy") return { label: "可自购", sp: "sp-diy", hl: "hl-diy", chipBg: "#FFFBEB", chipFg: "#B45309" };
+      if (v === "verify_evidence") return { label: "需索证核实", sp: "sp-verify", hl: "hl-verify", chipBg: "#EFF6FF", chipFg: "#1D4ED8" };
+      return { label: "手册常规", sp: "sp-keep", hl: "hl-keep", chipBg: "", chipFg: "" };
+    }
+
+    function showScreen(id) {
+      ["screenHome", "screenScan", "screenReport"].forEach(s => document.getElementById(s).classList.toggle("active", s === id));
+      document.getElementById("stageHomeBtn").classList.toggle("active", id === "screenHome");
+    }
+
+    function renderHomeDocs() {
+      document.getElementById("homeDocList").innerHTML = Object.entries(SAMPLES).map(([key, s]) => {
+        const cutSum = s.items.filter(i => i.verdict === "suggest_cut" || i.verdict === "negotiate_or_diy").reduce((a, i) => a + i.quoted, 0);
+        const lines = s.items.slice(0, 4).map(i => `<div class="dt-row ${i.verdict === "suggest_cut" ? "cut" : i.verdict === "negotiate_or_diy" ? "diy" : i.verdict === "verify_evidence" ? "verify" : ""}"></div>`).join("");
+        return `
+          <div class="doc-item" data-open-doc="${key}">
+            <div class="doc-thumb">
+              <div class="dt-head"></div><div class="dt-blur"></div>${lines}
+              <span class="dt-pages">${s.pages}P</span>
+            </div>
+            <div class="doc-info">
+              <div class="doc-title">${s.vehicle} · 4S 保养预估单</div>
+              <div class="doc-sub tabular">${s.mileageText} · 原单 ¥${s.printedTotal.toLocaleString()}</div>
+              <div class="doc-tags">
+                <span class="doc-save tabular">当场少付 ¥${cutSum.toLocaleString()}</span>
+                <span class="doc-stage">${s.stageChip}</span>
+              </div>
+            </div>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--ink-4)" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </div>`;
+      }).join("");
+      document.querySelectorAll("[data-open-doc]").forEach(el => el.addEventListener("click", () => openSample(el.dataset.openDoc, false)));
+    }
+
+    function updateGarageHeader() {
+      const s = SAMPLES[currentKey];
+      document.getElementById("homeCarName").textContent = `${s.vehicle} · ${s.stageChip}`;
+      document.getElementById("homeCarMeta").textContent = `${s.mileageText} · ${s.tierChip}`;
+    }
+
+    // Authentic 3-step laser scan synced with actual sample's exact rows (highlights ONLY appear in Step 2!)
+    function runScanTransition(targetKey) {
+      const s = SAMPLES[targetKey];
+      document.getElementById("scanPaperTitle").textContent = `${s.vehicle} · 保养预估单`;
+      document.getElementById("scanRowsBox").innerHTML = s.items.map(i =>
+        `<div class="scan-row-mock" data-srow="${i.id}"><span>${i.seq}. ${i.name.slice(0, 14)}</span><strong class="tabular">¥${i.quoted}</strong></div>`
+      ).join("");
+
+      showScreen("screenScan");
+      const [s1, s2, s3] = [1, 2, 3].map(n => document.getElementById(`scanStep${n}`));
+      [s1, s2, s3].forEach(el => el.className = "step-row");
+      s1.classList.add("active");
+
+      setTimeout(() => {
+        s1.className = "step-row done";
+        s2.classList.add("active");
+        // Highlight abnormal rows only when Step 2 (Audit) executes!
+        s.items.forEach(i => {
+          const row = document.querySelector(`[data-srow="${i.id}"]`);
+          if (!row) return;
+          if (i.verdict === "suggest_cut") row.classList.add("lit-cut");
+          else if (i.verdict === "negotiate_or_diy") row.classList.add("lit-diy");
+          else if (i.verdict === "verify_evidence") row.classList.add("lit-verify");
+        });
+      }, 650);
+
+      setTimeout(() => { s2.className = "step-row done"; s3.classList.add("active"); }, 1350);
+      setTimeout(() => { s3.className = "step-row done"; openSample(targetKey, false); }, 2000);
+    }
+
+    function openSample(key, withScan) {
+      currentKey = key;
+      const s = SAMPLES[key];
+      checkedMap = {};
+      editedPrices = {};
+      editingPriceId = null;
+      spotlightId = null;
+      symptomActive = false;
+      s.items.forEach(i => checkedMap[i.id] = (i.verdict === "suggest_cut" || i.verdict === "negotiate_or_diy"));
+      updateGarageHeader();
+      if (withScan) { runScanTransition(key); return; }
+      showScreen("screenReport");
+      setDetent("half");
+      document.getElementById("drawerScroll").scrollTop = 0;
+      document.getElementById("receiptLayer").scrollTop = 0;
+      renderReportAll();
+    }
+
+    // Drawer Real-Time Detent Positioning + Sync Receipt Layer Bottom Bound (Guarantees #1-#5 ALWAYS visible!)
+    function setDetent(mode) {
+      currentDetent = mode;
+      const stageH = document.getElementById("splitStage").clientHeight || 520;
+      const drawer = document.getElementById("detentDrawer");
+      const rLayer = document.getElementById("receiptLayer");
+      drawer.classList.remove("no-anim");
+      rLayer.classList.remove("no-anim");
+
+      let h = Math.round(stageH * 0.48); // Balanced 52% visible receipt / 48% drawer in half mode
+      if (mode === "peek") h = 48;
+      else if (mode === "full") h = stageH - 6;
+
+      drawer.style.height = `${h}px`;
+      rLayer.style.bottom = `${h}px`;
+
+      document.querySelectorAll("[data-detent]").forEach(b => b.classList.toggle("active", b.dataset.detent === mode));
+    }
+
+    function scrollPaperRowIntoView(itemId) {
+      const pRow = document.querySelector(`[data-pid="${itemId}"]`);
+      const layer = document.getElementById("receiptLayer");
+      if (!pRow || !layer) return;
+      const layerRect = layer.getBoundingClientRect();
+      const rowRect = pRow.getBoundingClientRect();
+      const relTop = rowRect.top - layerRect.top + layer.scrollTop;
+      const targetTop = Math.max(0, relTop - (layer.clientHeight / 2) + (rowRect.height / 2));
+      layer.scrollTo({ top: targetTop, behavior: "smooth" });
+    }
+
+    function computeStats() {
+      const s = SAMPLES[currentKey];
+      const extractedTotal = s.items.reduce((a, i) => a + getPrice(i), 0);
+      const checked = s.items.filter(i => checkedMap[i.id]);
+      const kept = s.items.filter(i => !checkedMap[i.id]);
+      const rawCut = checked.reduce((a, i) => a + getPrice(i), 0);
+      const diyMin = checked.reduce((a, i) => a + (i.verdict === "negotiate_or_diy" ? i.fairMin : 0), 0);
+      const diyMax = checked.reduce((a, i) => a + (i.verdict === "negotiate_or_diy" ? i.fairMax : 0), 0);
+      const netSaveMin = Math.max(0, rawCut - diyMax);
+      const netSaveMax = Math.max(0, rawCut - diyMin);
+      const netSaveStr = netSaveMin === netSaveMax ? `¥${netSaveMax.toLocaleString()}` : `¥${netSaveMin.toLocaleString()}–${netSaveMax.toLocaleString()}`;
+      return {
+        extractedTotal,
+        printedTotal: s.printedTotal,
+        sumMismatch: extractedTotal !== s.printedTotal,
+        storePay: extractedTotal - rawCut,
+        rawCut,
+        netSaveStr,
+        checked,
+        kept
+      };
+    }
+
+    function renderPaper() {
+      const s = SAMPLES[currentKey];
+      const mCls = maskPii ? "masked" : "";
+      const rows = s.items.map(item => {
+        const v = getVerdict(item);
+        const vm = vMeta(v);
+        const cls = ["p-row", fallbackMode ? "no-hl" : vm.hl, spotlightId === item.id ? "spotlight" : ""].join(" ");
+        const chip = (!fallbackMode && v !== "standard_keep")
+          ? `<span class="p-chip" style="background:${vm.chipBg};color:${vm.chipFg}">#${item.seq} ${vm.label}</span>`
+          : "";
+        const pageBreak = (s.pages > 1 && item.seq === 4)
+          ? `<div style="margin:6px 0;padding:3px 0;border-top:1px dashed #94A3B8;border-bottom:1px dashed #94A3B8;text-align:center;font-size:9.5px;color:#64748B;background:#F8FAFC">—— 第 2 页（工时与耗材续页 · 自动拼接） ——</div>`
+          : "";
+        return `${pageBreak}
+          <div class="${cls}" data-pid="${item.id}">
+            <div class="p-name">${item.seq}. ${item.name}${chip}</div>
+            <div class="p-price tabular">¥${getPrice(item)}</div>
+          </div>`;
+      }).join("");
+
+      document.getElementById("rPaper").innerHTML = `
+        <div class="paper-head">
+          <div class="paper-dealer">${s.dealer}</div>
+          <div class="paper-sub">${s.docNo} · ${s.date} · 共 ${s.pages} 页</div>
+        </div>
+        <div class="paper-meta">
+          <div>车牌：<span class="pii-box ${mCls}"><span class="pii-t tabular">${s.plate}</span><span class="pii-tag">${ICONS.lock} 脱敏</span></span></div>
+          <div>里程：<span class="tabular">${s.mileageText.split("·")[0]}</span></div>
+          <div>车主：<span class="pii-box ${mCls}"><span class="pii-t">${s.owner}</span><span class="pii-tag">${ICONS.lock} 脱敏</span></span></div>
+          <div>手机：<span class="pii-box ${mCls}"><span class="pii-t tabular">${s.phone}</span><span class="pii-tag">${ICONS.lock} 脱敏</span></span></div>
+        </div>
+        ${rows}
+        <div class="paper-total">
+          <span>工单底栏印刷合计</span>
+          <span class="tabular">¥${s.printedTotal.toLocaleString()}</span>
+        </div>`;
+
+      document.querySelectorAll("[data-pid]").forEach(el => {
+        el.addEventListener("click", () => {
+          if (receiptDragged) return; // Ignore click right after drag-panning!
+          spotlightId = el.dataset.pid;
+          const wasPeek = (currentDetent === "peek");
+          if (wasPeek) setDetent("half");
+          renderPaper();
+          renderDrawer();
+          setTimeout(() => {
+            const target = document.querySelector(`[data-cid="${spotlightId}"]`);
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+            if (wasPeek) scrollPaperRowIntoView(spotlightId);
+          }, wasPeek ? 240 : 30);
+        });
+      });
+    }
+
+    function cardHtml(item, sumMismatch) {
+      const v = getVerdict(item);
+      const vm = vMeta(v);
+      const isChecked = !!checkedMap[item.id];
+      const price = getPrice(item);
+      const flagged = (editedPrices[item.id] !== undefined && editedPrices[item.id] !== item.quoted) || (sumMismatch && item.seq === 2);
+      const fairStr = item.fairMax === 0 ? "常规免做 ¥0" : `参考 ¥${item.fairMin}–${item.fairMax}`;
+      const brief = (symptomActive && item.symBrief && v === "verify_evidence") ? item.symBrief : item.brief;
+
+      const priceEl = (editingPriceId === item.id)
+        ? `<input type="number" class="inline-inp tabular" id="inlinePriceInp" value="${price}" />`
+        : `<button class="price-btn tabular ${flagged ? "flag" : ""}" data-edit-id="${item.id}" title="点击校准金额">¥${price}${flagged ? ICONS.edit : ""}</button>`;
+
+      const warn = (v === "verify_evidence" && isChecked)
+        ? `<div class="ac-warn">安全件提醒：请确认已向顾问索取实测数值/照片后再取消。</div>`
+        : "";
+
+      return `
+        <article class="acard ${spotlightId === item.id ? "spotlight" : ""}" data-cid="${item.id}">
+          <div class="ac-row">
+            <input type="checkbox" class="ac-chk" data-chk="${item.id}" ${isChecked ? "checked" : ""} />
+            <div class="ac-main">
+              <div class="ac-top">
+                <div class="ac-name">#${item.seq} ${item.name}</div>
+                ${priceEl}
+              </div>
+              <div class="ac-sub">
+                <span class="s-pill ${vm.sp}">${ICONS[v]} ${vm.label}</span>
+                <span class="ac-fair tabular">${fairStr}</span>
+              </div>
+              <p class="ac-brief">${brief}</p>
+              ${warn}
+              <details class="ac-more">
+                <summary><span>查看依据与置信度</span><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+                <div class="ac-more-body">${item.detail}</div>
+              </details>
+            </div>
+          </div>
+        </article>`;
+    }
+
+    function renderDrawer() {
+      const s = SAMPLES[currentKey];
+      const st = computeStats();
+
+      const alertEl = document.getElementById("sumAlert");
+      alertEl.classList.toggle("visible", st.sumMismatch);
+      if (st.sumMismatch) {
+        document.getElementById("sumAlertTxt").textContent =
+          `合计自检：明细相加 ¥${st.extractedTotal} 与底栏 ¥${st.printedTotal} 不符，点标黄金额可原地改数。`;
+      }
+
+      const cutDiy = s.items.filter(i => { const v = getVerdict(i); return v === "suggest_cut" || v === "negotiate_or_diy"; });
+      const verify = s.items.filter(i => getVerdict(i) === "verify_evidence");
+      const keep = s.items.filter(i => getVerdict(i) === "standard_keep");
+
+      document.getElementById("drawerHeading").textContent = `待处理 ${cutDiy.length + verify.length} 项`;
+
+      let html = "";
+      if (cutDiy.length) {
+        html += `<div class="grp-title">优先处理 · 建议删减或自购（${cutDiy.length}）</div>`;
+        html += cutDiy.map(i => cardHtml(i, st.sumMismatch)).join("");
+      }
+      if (verify.length) {
+        html += `<div class="grp-title" style="margin-top:8px">安全 / 工况待核实（${verify.length}）</div>`;
+        html += verify.map(i => cardHtml(i, st.sumMismatch)).join("");
+      }
+      if (keep.length) {
+        const keepSum = keep.reduce((a, i) => a + getPrice(i), 0);
+        const openKeep = keep.some(i => i.id === spotlightId);
+        html += `
+          <details class="normal-fold" ${openKeep ? "open" : ""}>
+            <summary>
+              <span>手册常规必做（${keep.length} 项）</span>
+              <span class="tabular" style="color:var(--keep);font-weight:600">¥${keepSum} · <span class="lbl-open">展开</span><span class="lbl-close">收起</span></span>
+            </summary>
+            <div style="padding:4px 8px 8px">${keep.map(i => cardHtml(i, st.sumMismatch)).join("")}</div>
+          </details>`;
+      }
+
+      document.getElementById("drawerCards").innerHTML = html;
+
+      document.querySelectorAll("[data-chk]").forEach(cb => cb.addEventListener("change", (e) => {
+        checkedMap[e.target.dataset.chk] = e.target.checked;
+        renderReportAll();
+      }));
+
+      document.querySelectorAll("[data-cid]").forEach(card => card.addEventListener("click", (e) => {
+        if (e.target.closest("input, button, summary")) return;
+        spotlightId = card.dataset.cid;
+        const wasFull = (currentDetent === "full");
+        if (wasFull) setDetent("half");
+        renderPaper();
+        renderDrawer();
+        // Wait for layout/transition if exiting full-screen so clientHeight reflects exact visible receipt window
+        setTimeout(() => scrollPaperRowIntoView(spotlightId), wasFull ? 240 : 30);
+      }));
+
+      document.querySelectorAll("[data-edit-id]").forEach(btn => btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        editingPriceId = btn.dataset.editId;
+        renderDrawer();
+        const inp = document.getElementById("inlinePriceInp");
+        if (inp) {
+          inp.focus(); inp.select();
+          const commit = () => {
+            editedPrices[editingPriceId] = Math.max(0, parseInt(inp.value, 10) || 0);
+            editingPriceId = null;
+            renderReportAll();
+            toast("已校准金额并重算");
+          };
+          inp.addEventListener("blur", commit);
+          inp.addEventListener("keydown", ev => { if (ev.key === "Enter") inp.blur(); });
+        }
+      }));
+    }
+
+    function renderKPIAndSheets() {
+      const s = SAMPLES[currentKey];
+      const st = computeStats();
+
+      document.getElementById("repNavTitle").textContent = `${s.vehicle} · 审计单`;
+      document.getElementById("repMetaLine").textContent = `${s.stageChip} · ${s.mileageText}`;
+      document.getElementById("repNet").textContent = `¥${st.storePay.toLocaleString()}`;
+      document.getElementById("repOrig").textContent = `原单 ¥${st.extractedTotal.toLocaleString()}`;
+      document.getElementById("repSave").textContent = st.netSaveStr;
+
+      document.getElementById("dockLeftMain").textContent = `已勾选删减 / 替换 ${st.checked.length} 项`;
+      document.getElementById("dockLeftSub").textContent = `店内当场少付 ¥${st.rawCut.toLocaleString()}`;
+
+      const symBtn = document.getElementById("rSymptomBtn");
+      symBtn.classList.toggle("active", symptomActive);
+      symBtn.textContent = symptomActive ? "已启安全熔断" : "有异响/故障灯？";
+
+      // Script Teleprompter
+      const cutNames = st.checked.map(i => `「${i.name.split("（")[0]}」`).join("、");
+      const keepNames = st.kept.map(i => `「${i.name.split("（")[0]}」`).join("、");
+      let txt = "";
+      if (!st.checked.length) txt = "当前未勾选删减项，在清单勾选拟砍项目后此处实时生成现场话术。";
+      else if (currentTone === "gentle") txt = `“师傅您好，今天赶时间，这次先只做 ${keepNames || "基础必做项"} 就行。${cutNames} 预算有限先不做了，麻烦帮我划掉，谢谢！”`;
+      else if (currentTone === "insider") txt = `“你好，我核对过保养手册和当前里程，${cutNames} 不在本周期强制清单里（滤芯我自己买同规格换）。只留 ${keepNames || "基础项"} 重打确认单吧。”`;
+      else txt = `“您好，我明确只做随车《保养手册》基础项（${keepNames || "核心基础项"}），${cutNames} 全部取消。按《汽车三包规定》第三十二条和《机动车维修管理规定》第五条，取消非手册加项绝不脱保；若认为安全项必做请先出示实测数据。”`;
+
+      document.getElementById("teleText").textContent = txt;
+      document.getElementById("rebContainer").innerHTML = s.rebuttals.map((r, i) => `
+        <details class="reb-card" ${i === 0 ? "open" : ""}>
+          <summary><span>${r.claim}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+          <div class="reb-body">
+            <div style="color:var(--ink-1);font-weight:500;margin-bottom:4px">${r.reply}</div>
+            <div style="font-size:11px;color:var(--ink-3)">依据：${r.basis}</div>
+          </div>
+        </details>`).join("");
+
+      // PM Sheet (Out of C-end drawer!)
+      const t = s.telemetry;
+      document.getElementById("pmSheetBody").innerHTML = `
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11.5px;margin-bottom:10px">
+          <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:9px"><div style="color:var(--ink-3);font-size:10.5px">Stage 1 视觉定位</div><div class="tabular" style="font-weight:600;margin-top:2px">${t.s1}</div></div>
+          <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:9px"><div style="color:var(--ink-3);font-size:10.5px">Stage 2 审计推理</div><div class="tabular" style="font-weight:600;margin-top:2px">${t.s2}</div></div>
+          <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:9px"><div style="color:var(--ink-3);font-size:10.5px">单次 API 成本</div><div class="tabular" style="font-weight:700;color:var(--keep);margin-top:2px">${t.cost} / 单</div></div>
+          <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:9px"><div style="color:var(--ink-3);font-size:10.5px">总耗时</div><div class="tabular" style="font-weight:600;margin-top:2px">${t.total}</div></div>
+          <div style="grid-column:1/-1;background:var(--bg-surface);border:1px solid var(--border);border-radius:8px;padding:9px"><div style="color:var(--ink-3);font-size:10.5px">核价路由命中 · Token</div><div class="tabular" style="font-weight:600;margin-top:2px">${t.kb} · ${t.tokens}</div></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px">
+          <span class="s-pill sp-keep">L2 PII 剥离 PASS</span>
+          <span class="s-pill sp-keep">L2 安全熔断 PASS</span>
+          <span class="s-pill sp-keep">L3 法条零虚构 PASS</span>
+        </div>`;
+    }
+
+    function renderReportAll() { renderPaper(); renderDrawer(); renderKPIAndSheets(); }
+
+    function toast(msg) {
+      const el = document.getElementById("appToast");
+      el.textContent = msg;
+      el.classList.add("show");
+      setTimeout(() => el.classList.remove("show"), 1900);
+    }
+
+    // ==================== 1. REAL-TIME CONTINUOUS DRAGGABLE DRAWER ====================
+    const drawer = document.getElementById("detentDrawer");
+    const grip = document.getElementById("drawerGrip");
+    let drawerDragging = false;
+    let dStartY = 0;
+    let dStartH = 0;
+
+    function startDrawerDrag(clientY) {
+      drawerDragging = true;
+      dStartY = clientY;
+      dStartH = drawer.getBoundingClientRect().height;
+      drawer.classList.add("no-anim");
+      document.getElementById("receiptLayer").classList.add("no-anim");
+    }
+    function moveDrawerDrag(clientY) {
+      if (!drawerDragging) return;
+      const stageH = document.getElementById("splitStage").clientHeight;
+      const nextH = Math.max(48, Math.min(stageH - 6, dStartH + (dStartY - clientY)));
+      drawer.style.height = `${nextH}px`;
+      document.getElementById("receiptLayer").style.bottom = `${nextH}px`;
+    }
+    function endDrawerDrag() {
+      if (!drawerDragging) return;
+      drawerDragging = false;
+      const stageH = document.getElementById("splitStage").clientHeight;
+      const ratio = drawer.getBoundingClientRect().height / stageH;
+      if (ratio < 0.28) setDetent("peek");
+      else if (ratio < 0.74) setDetent("half");
+      else setDetent("full");
+    }
+
+    grip.addEventListener("mousedown", (e) => { if (!e.target.closest("button")) startDrawerDrag(e.clientY); });
+    window.addEventListener("mousemove", (e) => moveDrawerDrag(e.clientY));
+    window.addEventListener("mouseup", () => endDrawerDrag());
+    grip.addEventListener("touchstart", (e) => { if (!e.target.closest("button")) startDrawerDrag(e.touches[0].clientY); }, { passive: true });
+    window.addEventListener("touchmove", (e) => { if (drawerDragging) { e.preventDefault(); moveDrawerDrag(e.touches[0].clientY); } }, { passive: false });
+    window.addEventListener("touchend", () => endDrawerDrag());
+
+    // ==================== 2. DRAG-TO-PAN ON ORIGINAL RECEIPT ====================
+    const receiptLayer = document.getElementById("receiptLayer");
+    let rMouseDown = false;
+    let rStartY = 0;
+    let rStartScroll = 0;
+    let receiptDragged = false;
+
+    receiptLayer.addEventListener("mousedown", (e) => {
+      if (e.target.closest("button, label, input")) return;
+      rMouseDown = true;
+      receiptDragged = false;
+      rStartY = e.clientY;
+      rStartScroll = receiptLayer.scrollTop;
+      receiptLayer.classList.add("dragging");
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!rMouseDown) return;
+      const dy = e.clientY - rStartY;
+      if (Math.abs(dy) > 5) receiptDragged = true;
+      receiptLayer.scrollTop = rStartScroll - dy;
+    });
+    window.addEventListener("mouseup", () => {
+      if (rMouseDown) {
+        rMouseDown = false;
+        receiptLayer.classList.remove("dragging");
+        setTimeout(() => { receiptDragged = false; }, 50);
+      }
+    });
+
+    // ==================== 3. CONTINUOUS-STROKE PRIVACY BRUSH (ZERO GAPS!) ====================
+    const canvas = document.getElementById("brushCanvas");
+    const ctx = canvas.getContext("2d");
+    let brushDown = false;
+    let lastPt = null;
+    let uploadedImg = null;
+
+    function drawMockReceipt() {
+      const s = SAMPLES[currentKey];
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = "#CBD5E1";
+      ctx.strokeRect(6, 6, canvas.width - 12, canvas.height - 12);
+      ctx.fillStyle = "#0F172A";
+      ctx.font = "bold 11px sans-serif";
+      ctx.fillText(`${s.vehicle} 保养预估单（滑动涂抹隐私）`, 36, 24);
+      ctx.fillStyle = "#475569";
+      ctx.font = "10.5px monospace";
+      ctx.fillText(`车牌：${s.plate}   手机：${s.phone}`, 16, 48);
+      ctx.fillText(`车主：${s.owner}   里程：${s.mileageText.split("·")[0]}`, 16, 65);
+      ctx.strokeStyle = "#E2E8F0";
+      ctx.beginPath(); ctx.moveTo(16, 76); ctx.lineTo(324, 76); ctx.stroke();
+      ctx.fillStyle = "#334155";
+      ctx.font = "10.5px sans-serif";
+      s.items.slice(0, 5).forEach((item, i) => {
+        const y = 96 + i * 20;
+        const label = `${item.seq}. ${item.name.slice(0, 15)}`;
+        ctx.fillText(label, 16, y);
+        ctx.fillText(`¥${item.quoted}`, 284, y);
+      });
+    }
+
+    function ptFromEvent(e) {
+      const rect = canvas.getBoundingClientRect();
+      const pt = e.touches ? e.touches[0] : e;
+      return {
+        x: (pt.clientX - rect.left) * (canvas.width / rect.width),
+        y: (pt.clientY - rect.top) * (canvas.height / rect.height)
+      };
+    }
+    function strokeTo(pt) {
+      ctx.strokeStyle = "#0F172A";
+      ctx.lineWidth = 22;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.beginPath();
+      ctx.moveTo(lastPt.x, lastPt.y);
+      ctx.lineTo(pt.x, pt.y);
+      ctx.stroke();
+      lastPt = pt;
+    }
+
+    canvas.addEventListener("mousedown", (e) => { brushDown = true; lastPt = ptFromEvent(e); strokeTo(lastPt); });
+    canvas.addEventListener("mousemove", (e) => { if (brushDown) strokeTo(ptFromEvent(e)); });
+    window.addEventListener("mouseup", () => { brushDown = false; lastPt = null; });
+    canvas.addEventListener("touchstart", (e) => { e.preventDefault(); brushDown = true; lastPt = ptFromEvent(e); strokeTo(lastPt); }, { passive: false });
+    canvas.addEventListener("touchmove", (e) => { e.preventDefault(); if (brushDown) strokeTo(ptFromEvent(e)); }, { passive: false });
+    window.addEventListener("touchend", () => { brushDown = false; lastPt = null; });
+
+    // ==================== EVENT WIRING ====================
+    document.querySelectorAll("[data-theme-btn]").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-theme-btn]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.documentElement.setAttribute("data-theme", btn.dataset.themeBtn);
+    }));
+
+    document.getElementById("stageHomeBtn").addEventListener("click", () => showScreen("screenHome"));
+    document.getElementById("stageScanBtn").addEventListener("click", () => runScanTransition(currentKey));
+    document.getElementById("stageSumErrBtn").addEventListener("click", () => {
+      if (!document.getElementById("screenReport").classList.contains("active")) openSample(currentKey, false);
+      const item = SAMPLES[currentKey].items[1];
+      editedPrices[item.id] = item.quoted * 10;
+      setDetent("half");
+      renderReportAll();
+      document.getElementById("drawerScroll").scrollTo({ top: 0, behavior: "smooth" });
+      toast("已模拟 OCR 多认一位零，触发合计自检");
+    });
+    document.getElementById("stageFallbackBtn").addEventListener("click", (e) => {
+      fallbackMode = !fallbackMode;
+      e.currentTarget.classList.toggle("active", fallbackMode);
+      document.getElementById("rFallbackStrip").classList.toggle("visible", fallbackMode);
+      if (!document.getElementById("screenReport").classList.contains("active")) openSample(currentKey, false);
+      renderPaper();
+    });
+
+    // Standalone Rebuttal Library Renderer (Never hijacks screen to Report!)
+    function renderStandaloneRebuttals(cat = "all") {
+      const list = cat === "all" ? STANDALONE_REBUTTALS : STANDALONE_REBUTTALS.filter(r => r.cat === cat);
+      document.getElementById("standaloneRebList").innerHTML = list.map((r, i) => `
+        <details class="reb-card" ${i === 0 ? "open" : ""}>
+          <summary><span>${r.claim}</span><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg></summary>
+          <div class="reb-body">
+            <div style="color:var(--ink-1);font-weight:500;margin-bottom:6px">${r.reply}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px">
+              <span style="font-size:10.5px;color:var(--ink-3)">依据：${r.basis}</span>
+              <button class="icon-pill-btn" data-copy-reb="${i}" style="flex-shrink:0">复制</button>
+            </div>
+          </div>
+        </details>`).join("");
+      document.querySelectorAll("[data-copy-reb]").forEach(btn => btn.addEventListener("click", () => {
+        const idx = parseInt(btn.dataset.copyReb, 10);
+        navigator.clipboard?.writeText(list[idx].reply);
+        toast("已复制该条反击话术");
+      }));
+    }
+
+    // Single-Item Fair Price Lookup Renderer
+    function renderPriceLookup(query = "") {
+      const q = query.trim().toLowerCase();
+      const rows = q ? PRICE_BENCHMARKS.filter(b => b.name.toLowerCase().includes(q) || b.tip.toLowerCase().includes(q)) : PRICE_BENCHMARKS;
+      document.getElementById("priceLookupList").innerHTML = rows.length ? rows.map(b => {
+        const vm = vMeta(b.verdict);
+        return `
+          <div style="background:var(--bg-surface);border:1px solid var(--border);border-radius:10px;padding:10px 11px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <span style="font-size:12.5px;font-weight:600;color:var(--ink-1)">${b.name}</span>
+              <span class="s-pill ${vm.sp}">${b.tag}</span>
+            </div>
+            <div style="margin-top:5px;display:flex;gap:12px;font-size:11.5px" class="tabular">
+              <span style="color:var(--ink-3)">4S 常见：<strong style="color:var(--ink-1)">${b.shop}</strong></span>
+              <span style="color:var(--keep)">合理参考：<strong>${b.fair}</strong></span>
+            </div>
+            <div style="margin-top:5px;font-size:11.5px;color:var(--ink-2);line-height:1.45">${b.tip}</div>
+          </div>`;
+      }).join("") : `<div style="text-align:center;font-size:12px;color:var(--ink-3);padding:20px">未命中本地基准项，建议拍照审单触发按需联网核价</div>`;
+    }
+
+    function openCycleForTier(tier) {
+      document.querySelectorAll("[data-ctier]").forEach(b => b.classList.toggle("active", b.dataset.ctier === tier));
+      document.getElementById("cycleResultBox").innerHTML = CYCLE_GUIDES[tier] || CYCLE_GUIDES.mainstream;
+    }
+
+    function resetRebFilterToAll() {
+      document.querySelectorAll("[data-rf]").forEach(b => {
+        const isAll = b.dataset.rf === "all";
+        b.style.background = isAll ? "var(--brand)" : "";
+        b.style.color = isAll ? "#FFF" : "";
+        b.style.borderColor = isAll ? "var(--brand)" : "";
+      });
+      renderStandaloneRebuttals("all");
+    }
+
+    // Home 4-Icon Actions (Zero duplication with Camera FAB or Bottom Tab Bar!)
+    document.getElementById("actDocBtn").addEventListener("click", () => document.getElementById("docImportSheet").classList.add("open"));
+    document.getElementById("actCycleBtn").addEventListener("click", () => {
+      const tierMap = { corolla: "mainstream", bmw: "luxury", byd: "ev" };
+      openCycleForTier(tierMap[currentKey] || "mainstream");
+      document.getElementById("cycleSheet").classList.add("open");
+    });
+    document.getElementById("actPriceLookupBtn").addEventListener("click", () => {
+      document.getElementById("priceSearchInp").value = "";
+      renderPriceLookup("");
+      document.getElementById("priceLookupSheet").classList.add("open");
+    });
+    document.getElementById("priceSearchInp").addEventListener("input", (e) => renderPriceLookup(e.target.value));
+    document.getElementById("actBuyCarBtn").addEventListener("click", () => toast("V2 规划：支持 4S 购车预算单与高息高返贷款拆解"));
+
+    document.querySelectorAll("[data-rf]").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-rf]").forEach(b => {
+        b.style.background = ""; b.style.color = ""; b.style.borderColor = "";
+      });
+      btn.style.background = "var(--brand)"; btn.style.color = "#FFF"; btn.style.borderColor = "var(--brand)";
+      renderStandaloneRebuttals(btn.dataset.rf);
+    }));
+
+    // Unified Center Camera FAB
+    document.getElementById("centerCameraFab").addEventListener("click", () => {
+      if (!uploadedImg) drawMockReceipt();
+      document.getElementById("cameraSheet").classList.add("open");
+    });
+    document.querySelectorAll("[data-cam-mode]").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-cam-mode]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const m = btn.dataset.camMode;
+      const inp = document.getElementById("camFileInput");
+      inp.multiple = (m === "multi");
+      document.getElementById("camPickLabel").textContent = m === "multi" ? "连选 1–3 页工单" : (m === "album" ? "从相册导入原图" : "拍摄 / 选择单页工单");
+      document.getElementById("camModeHint").textContent = m === "multi"
+        ? "多页连拍模式：自动合并配件单 + 工时单统一审计"
+        : "连续滑动涂抹可完全遮蔽车牌/手机号，本地处理不上传原像素";
+    }));
+
+    document.getElementById("camFileInput").addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          uploadedImg = img;
+          ctx.fillStyle = "#F8FAFC"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+          const ratio = Math.min(canvas.width / img.width, canvas.height / img.height);
+          const w = img.width * ratio, h = img.height * ratio;
+          ctx.drawImage(img, (canvas.width - w) / 2, (canvas.height - h) / 2, w, h);
+        };
+        img.src = ev.target.result;
+      };
+      r.readAsDataURL(f);
+    });
+    document.getElementById("capResetBrush").addEventListener("click", () => {
+      if (uploadedImg) {
+        ctx.fillStyle = "#F8FAFC"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const ratio = Math.min(canvas.width / uploadedImg.width, canvas.height / uploadedImg.height);
+        ctx.drawImage(uploadedImg, (canvas.width - uploadedImg.width * ratio) / 2, (canvas.height - uploadedImg.height * ratio) / 2, uploadedImg.width * ratio, uploadedImg.height * ratio);
+      } else drawMockReceipt();
+    });
+    document.getElementById("camStartBtn").addEventListener("click", () => {
+      document.getElementById("cameraSheet").classList.remove("open");
+      runScanTransition(currentKey);
+    });
+
+    // Document Import
+    document.getElementById("docFileInput").addEventListener("change", (e) => {
+      const f = e.target.files?.[0];
+      if (f) document.getElementById("docFileName").textContent = `已选文件：${f.name}`;
+    });
+    document.getElementById("docStartBtn").addEventListener("click", () => {
+      document.getElementById("docImportSheet").classList.remove("open");
+      runScanTransition("bmw");
+    });
+
+    // Cycle Guide
+    document.querySelectorAll("[data-ctier]").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-ctier]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("cycleResultBox").innerHTML = CYCLE_GUIDES[btn.dataset.ctier];
+    }));
+
+    // Home Bottom Tabs & Garage
+    document.getElementById("openGarageBtn").addEventListener("click", () => document.getElementById("garageSheet").classList.add("open"));
+    document.getElementById("navGarageTab").addEventListener("click", () => document.getElementById("garageSheet").classList.add("open"));
+    document.getElementById("navSampleTab").addEventListener("click", () => openSample(currentKey, false));
+    document.getElementById("navRebTab").addEventListener("click", () => {
+      resetRebFilterToAll();
+      document.getElementById("rebuttalLibSheet").classList.add("open");
+    });
+    document.querySelectorAll("[data-pick-car]").forEach(btn => btn.addEventListener("click", () => {
+      currentKey = btn.dataset.pickCar;
+      updateGarageHeader();
+      document.getElementById("garageSheet").classList.remove("open");
+      toast(`已切换默认车型：${SAMPLES[currentKey].vehicle}`);
+    }));
+
+    // Report Controls
+    document.getElementById("repBackBtn").addEventListener("click", () => showScreen("screenHome"));
+    document.querySelectorAll("[data-detent]").forEach(btn => btn.addEventListener("click", () => setDetent(btn.dataset.detent)));
+    document.getElementById("rMaskPii").addEventListener("change", (e) => { maskPii = e.target.checked; renderPaper(); });
+
+    // Fixed Safety Circuit-Breaker Toggle (Properly restores defaults when toggled back OFF + scrolls top!)
+    document.getElementById("rSymptomBtn").addEventListener("click", () => {
+      symptomActive = !symptomActive;
+      SAMPLES[currentKey].items.forEach(item => {
+        if (item.isSafety && item.verdict === "suggest_cut") {
+          checkedMap[item.id] = !symptomActive;
+        }
+      });
+      renderReportAll();
+      document.getElementById("drawerScroll").scrollTo({ top: 0, behavior: "smooth" });
+      toast(symptomActive ? "已启安全熔断：相关项转入「需索证核实」" : "已关闭熔断并恢复默认勾选");
+    });
+
+    document.getElementById("autoFixSumBtn").addEventListener("click", () => {
+      editedPrices = {};
+      renderReportAll();
+      toast("已恢复原始金额，合计自检通过");
+    });
+
+    document.getElementById("openTeleBtn").addEventListener("click", () => document.getElementById("teleSheet").classList.add("open"));
+    document.getElementById("openPmSheetBtn").addEventListener("click", () => document.getElementById("pmSheet").classList.add("open"));
+
+    document.querySelectorAll("[data-tone]").forEach(btn => btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-tone]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentTone = btn.dataset.tone;
+      renderKPIAndSheets();
+    }));
+    document.getElementById("copyTeleBtn").addEventListener("click", () => {
+      navigator.clipboard?.writeText(document.getElementById("teleText").textContent);
+      toast("已复制现场沟通话术");
+    });
+
+    // Strict Math Consistency in 9:16 Share Poster
+    document.getElementById("repShareBtn").addEventListener("click", () => {
+      const s = SAMPLES[currentKey];
+      const st = computeStats();
+      const list = st.checked.map(i => `· ${i.name.split("（")[0]}（店内少付 ¥${getPrice(i)}）`).join("<br>");
+      document.getElementById("sharePoster").innerHTML = `
+        <div>
+          <div style="font-size:9.5px;color:#94A3B8;letter-spacing:0.06em">QUOTERAZOR · 4S 防宰战报</div>
+          <div style="font-size:14.5px;font-weight:700;margin-top:6px">${s.vehicle}</div>
+          <div style="font-size:11px;color:#94A3B8;margin-top:2px">${s.mileageText} · ${s.stageChip}</div>
+          <div style="margin-top:16px;font-size:10.5px;color:#94A3B8">扣除自购耗材预计净省</div>
+          <div class="tabular" style="font-size:28px;font-weight:700;color:#34D399;line-height:1.15;margin-top:2px">${st.netSaveStr}</div>
+          <div class="tabular" style="font-size:11px;color:#CBD5E1;margin-top:6px">原单 ¥${st.extractedTotal.toLocaleString()} → 店内实付 ¥${st.storePay.toLocaleString()}</div>
+          <div style="margin-top:14px;background:rgba(255,255,255,0.05);border:1px solid #262B36;border-radius:9px;padding:10px;font-size:11px;line-height:1.75;color:#E2E8F0">
+            ${list || "本次全项保留"}
+          </div>
+        </div>
+        <div style="margin-top:16px;padding-top:10px;border-top:1px dashed #262B36;font-size:10px;color:#64748B">
+          车牌 / 车主 / 手机号均已自动毛玻璃脱敏 · 适配小红书 9:16 晒单
+        </div>`;
+      document.getElementById("shareSheet").classList.add("open");
+    });
+    document.getElementById("copyShareBtn").addEventListener("click", () => {
+      const s = SAMPLES[currentKey];
+      const st = computeStats();
+      navigator.clipboard?.writeText(`【4S店保养防宰实录】${s.vehicle}（${s.mileageText}），对照保养手册划掉过度加项，店内少付 ¥${st.rawCut}（扣除自购耗材净省 ${st.netSaveStr}）！车牌已自动打码。`);
+      toast("已复制小红书晒单文案");
+      document.getElementById("shareSheet").classList.remove("open");
+    });
+
+    document.querySelectorAll("[data-close]").forEach(btn => btn.addEventListener("click", () => document.getElementById(btn.dataset.close).classList.remove("open")));
+    ["cameraSheet", "docImportSheet", "cycleSheet", "teleSheet", "garageSheet", "shareSheet", "pmSheet", "rebuttalLibSheet", "priceLookupSheet"].forEach(id => {
+      const m = document.getElementById(id);
+      m.addEventListener("click", (e) => { if (e.target === m) m.classList.remove("open"); });
+    });
+
+    window.addEventListener("resize", () => {
+      if (document.getElementById("screenReport").classList.contains("active")) setDetent(currentDetent);
+    });
+
+    renderHomeDocs();
+    updateGarageHeader();
+    showScreen("screenHome");
+  </script>
+</body>
+</html>
