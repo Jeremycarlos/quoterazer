@@ -18,8 +18,8 @@ export function getBenchmarkKB() {
 export function determineMaintenanceStage(
   { vehicleTier, mileageKm, vehicleAgeYears }: AuditRequest["vehicleContext"],
 ): MaintenanceStage {
-  if (vehicleTier === "new_energy_ev") return "ev_regular";
-  return mileageKm >= 40_000 || vehicleAgeYears >= 3 ? "major" : "minor";
+  if (mileageKm >= 40_000 || vehicleAgeYears >= 3) return "major";
+  return vehicleTier === "new_energy_ev" ? "ev_regular" : "minor";
 }
 
 function normalize(text: string): string {
@@ -28,7 +28,7 @@ function normalize(text: string): string {
 
 // Longer package names must win over the names of their individual components.
 const aliases = benchmarks.items.flatMap(item =>
-  [item.displayName, ...item.aliases].map(name => ({ name: normalize(name), item }))
+  [item.standardId, item.displayName, ...item.aliases].map(name => ({ name: normalize(name), item }))
 ).sort((a, b) => b.name.length - a.name.length);
 
 const keywords: Record<string, RegExp> = {
@@ -54,8 +54,15 @@ const separateComponent = new RegExp([
   /sensor|pump|valve|hose|module|switch|relay|harness/.source,
 ].join("|"));
 
-export function matchBenchmarkItem(rawName: string, vehicleTier: VehicleTier): BenchmarkMatchResult {
+const plugSet = /(?:火花塞|点火塞)(?:一套|全套)?(?:x?[4四][支只个枚]|一套|全套)(?:更换)?(?:含工时费?)?$/;
+const splitService = /(?:仅|纯|只计|单计|不含)(?:更换)?(?:工时|配件|材料)/;
+
+export function matchBenchmarkItem(
+  rawName: string, vehicleTier: VehicleTier, category?: Stage1LineItem["category"],
+): BenchmarkMatchResult {
   const name = normalize(rawName);
+  const miss: BenchmarkMatchResult = { matched: false, matchType: "none" };
+  if (splitService.test(name)) return miss;
   const base = name.replace(serviceSuffix, "").replace(partNumberSuffix, "");
   // Cleaning can decorate an alias (深度 SPA 清洁) or be essential to a
   // keyword match (发动机深度清洗). Keep it for the latter.
@@ -64,13 +71,19 @@ export function matchBenchmarkItem(rawName: string, vehicleTier: VehicleTier): B
     name.endsWith(entry.name) || base.endsWith(entry.name) || aliasBase.endsWith(entry.name)
   );
   if (alias?.name !== name && separateComponent.test(name)) {
-    return { matched: false, matchType: "none" };
+    return miss;
   }
-  const item = alias?.item ?? benchmarks.items.find(row => keywords[row.standardId]?.test(base));
+  const isPlugSet = plugSet.test(name);
+  const item = alias?.item ?? benchmarks.items.find(row =>
+    row.standardId === "spark_plug" ? isPlugSet : keywords[row.standardId]?.test(base));
   const powertrain = vehicleTier === "new_energy_ev" ? "ev" : "ice";
-  if (!item?.applicablePowertrains.includes(powertrain)) {
-    return { matched: false, matchType: "none" };
-  }
+  if (!item?.applicablePowertrains.includes(powertrain)) return miss;
+  if ((category === "parts" || category === "labor") && category !== item.category) return miss;
+  // A catalog alias can identify the part, but an invoice needs evidence of a full set.
+  if (item.standardId === "spark_plug" && !isPlugSet && (category || alias?.name !== name)) return miss;
+  if (item.standardId === "brake_fluid" && category === "labor") return miss;
+  if ((item.category !== "labor" || item.standardId === "brake_fluid") &&
+      /工时费?$/.test(name) && !/含(?:更换)?工时费?$/.test(name) && alias?.name !== name) return miss;
   return {
     matched: true, standardId: item.standardId, item, tierRange: item.priceRanges[vehicleTier],
     matchType: alias?.name === name ? "exact_alias" : "fuzzy_alias",
@@ -82,7 +95,7 @@ export function shouldTriggerLiveSearch(
 ): { shouldSearch: boolean; reason?: string } {
   if (!match.matched) return { shouldSearch: true, reason: "未命中本地基准库（长尾/冷门项目）" };
   const fairMax = match.tierRange?.fairMax ?? 0;
-  if (quotedPrice > 500 && fairMax > 0 && quotedPrice > fairMax * 1.5) {
+  if (quotedPrice > 500 && quotedPrice > fairMax * 1.5) {
     return {
       shouldSearch: true,
       reason: `报价 ${quotedPrice} 元超过 500 元且高于基准上限 ${fairMax} 元的 1.5 倍`,

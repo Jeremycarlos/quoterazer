@@ -74,6 +74,8 @@ test("live SSE validates every frame, reconstructs totals, and records all eleve
   decisions.auditedItems[0].quotedPrice = 9999;
   decisions.auditedItems.reverse();
   const deps = mocks(SAMPLES.corolla.stage1, decisions);
+  deps.resolveStage1Model = () => ({ ...mockModel, modelId: "gemini-2.5-flash", displayModel: "google/gemini-2.5-flash" });
+  deps.resolveStage2Model = () => ({ ...mockModel, modelId: "deepseek-chat", displayModel: "deepseek/deepseek-chat" });
   const searches: string[] = [];
   deps.searchImpl = async ({ itemName }) => {
     searches.push(itemName);
@@ -91,7 +93,8 @@ test("live SSE validates every frame, reconstructs totals, and records all eleve
   assert.equal(stage2.trace.retries, 0);
   assert.equal(stage2.telemetry.inputTokens, 1700);
   assert.equal(stage2.telemetry.outputTokens, 350);
-  assert.ok(stage2.telemetry.estimatedCostRmb > 0);
+  // Gemini (1200/140), DeepSeek (500/210) and one search, rounded once.
+  assert.equal(stage2.telemetry.estimatedCostRmb, 0.0278);
   assert.equal(stage2.telemetry.kbHits, 5);
   assert.equal(stage2.telemetry.liveSearchCalls, 1);
   assert.deepEqual(stage2.sumCheck, SAMPLES.corolla.stage2.sumCheck);
@@ -168,6 +171,8 @@ test("owner redaction preserves driver parts and customer-supplied services thro
   assert.equal(scrubText("客户姓名：李明 自带刹车片"), "自带刹车片");
   assert.equal(scrubText("车主：张三 客户姓名：陈四"), "");
   assert.equal(scrubText("联系人门小红"), "");
+  assert.equal(scrubText("owner: Alice Chen P0301"), "P0301");
+  assert.equal(scrubText("400-123-4567 010-12345678 工时 120 元"), "工时 120 元");
   assert.equal(scrubText("车主：反馈发动机抖动"), "车主:反馈发动机抖动");
   assert.equal(scrubText("车主 张 三 反馈发动机抖动"), "反馈发动机抖动");
   assert.equal(scrubText("车主：林思远 空调压缩机故障"), "空调压缩机故障");
@@ -339,9 +344,9 @@ test("law filtering checks the entire citation including nested clauses and stan
   assert.equal(defaultEngine.filterLegalText("《机动车维修管理规定》第五条第七款第一项"), "");
 });
 
-test("zero-reference upgrades route to search and high-mileage EVs remain ev_regular", async () => {
-  for (const [key, rawName, price, stage] of [
-    ["byd", "电池护甲", 880, "ev_regular"], ["corolla", "发动机深度 SPA", 680, "major"],
+test("zero-reference upgrades route to search and high-mileage EVs enter major service", async () => {
+  for (const [key, rawName, price] of [
+    ["byd", "电池护甲", 880], ["corolla", "发动机深度 SPA", 680],
   ] as const) {
     const { stage1, stage2 } = structuredClone(SAMPLES[key]);
     Object.assign(stage1.lineItems[1], { rawName, quotedPrice: price, category: key === "byd" ? "parts" : "package" });
@@ -353,11 +358,11 @@ test("zero-reference upgrades route to search and high-mileage EVs remain ev_reg
       return { snippets: [], degraded: false };
     };
     const result = await completed(await handleAuditRequest(request({
-      ...body, vehicleContext: { ...SAMPLE_META[key].vehicleContext, mileageKm: 90_000, vehicleAgeYears: 6 },
+      ...body, vehicleContext: { ...SAMPLE_META[key].vehicleContext, mileageKm: 40_000, vehicleAgeYears: 2 },
     }), deps));
-    assert.equal(result.stage2.maintenanceStage, stage);
+    assert.equal(result.stage2.maintenanceStage, "major");
     assert.deepEqual(searches, [rawName, "其他配件"]);
-    assert.match(result.stage2.trace.liveSearchReason!, /报价超过.*未命中基准库/);
+    assert.match(result.stage2.trace.liveSearchReason!, /报价.*超过.*未命中本地基准库/);
   }
 });
 
@@ -389,30 +394,33 @@ test("single units, split services and distinct parts bypass package benchmark p
     assert.equal(stage2.telemetry.liveSearchCalls, 5);
     assert.ok(stage2.auditedItems.every(i => !i.matchedStandardId && i.evidenceSource === "llm_estimate"));
   }
-  assert.equal(defaultEngine.matchBenchmark("原厂铱金火花塞一套（4支）", "luxury_bba")?.standardId, "spark_plug");
-  assert.equal(defaultEngine.matchBenchmark("火花塞（４支）", "mainstream_ice")?.standardId, "spark_plug");
-  assert.equal(defaultEngine.matchBenchmark("原厂机油机滤（不含工时）", "mainstream_ice"), undefined);
-  assert.equal(defaultEngine.matchBenchmark("更换变速箱油", "mainstream_ice")?.standardId, "transmission_fluid");
-  assert.equal(defaultEngine.matchBenchmark("发动机深度 SPA", "mainstream_ice", "labor"), undefined);
+  assert.equal(defaultEngine.matchBenchmark("原厂铱金火花塞一套（4支）", "luxury_bba").standardId, "spark_plug");
+  assert.equal(defaultEngine.matchBenchmark("火花塞（４支）", "mainstream_ice").standardId, "spark_plug");
+  assert.equal(defaultEngine.matchBenchmark("原厂机油机滤（不含工时）", "mainstream_ice").matched, false);
+  assert.equal(defaultEngine.matchBenchmark("更换变速箱油", "mainstream_ice").standardId, "transmission_fluid");
+  assert.equal(defaultEngine.matchBenchmark("发动机深度 SPA", "mainstream_ice", "labor").matched, false);
 });
 
 test("search thresholds are strict and confidence needs matching evidence and legible OCR", async () => {
-  assert.deepEqual([[500, 200], [600, 400], [601, 400], [600, 0], [10, undefined]]
-    .map(([price, max]) => defaultEngine.shouldSearch(price!, max)), [false, false, true, true, true]);
+  const route = (quotedPrice: number, name: string) =>
+    defaultEngine.shouldSearch({ quotedPrice }, defaultEngine.matchBenchmark(name, "mainstream_ice")).shouldSearch;
+  assert.deepEqual([route(500, "空调滤芯"), route(900, "机油机滤"), route(901, "机油机滤"),
+    route(600, "缸内除碳"), route(10, "未知配件")], [false, false, true, true, true]);
   const quote = structuredClone(SAMPLES.corolla.stage1);
   quote.lineItems.forEach((row, i) => { row.rawName = "未知配件" + i; });
   quote.lineItems[3].ocrConfidence = 0.84;
   quote.lineItems[4].quotedPrice += 0.01;
   const decisions = structuredClone(SAMPLES.corolla.stage2);
   for (const item of decisions.auditedItems) Object.assign(item, { fairPriceMin: 120, fairPriceMax: 130, citationNote: "参考报价" });
-  decisions.auditedItems[4].fairPriceMin = 100;
+  // Both outliers fit the proposed range, but they do not corroborate each other.
+  Object.assign(decisions.auditedItems[4], { fairPriceMin: 100, fairPriceMax: 900 });
   const deps = mocks(quote, decisions);
   deps.searchImpl = async ({ itemName }) => ({
     snippets: [["120 元", "工时 130 元"], ["120 元"], [], ["120 元", "130 元"], ["100 元", "900 元"]][Number(itemName.at(-1))],
     degraded: false,
   });
   const { stage2 } = await completed(await handleAuditRequest(request(), deps));
-  assert.deepEqual(stage2.auditedItems.map(row => row.confidence), ["high", "medium", "low", "low", "medium"]);
+  assert.deepEqual(stage2.auditedItems.map(row => row.confidence), ["high", "medium", "low", "medium", "medium"]);
   const first = stage2.auditedItems[0];
   assert.equal(first.evidenceSource, "live_search");
   assert.deepEqual([first.fairPriceMin, first.fairPriceMax], [120, 130]);

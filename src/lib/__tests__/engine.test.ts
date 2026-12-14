@@ -25,10 +25,12 @@ test("ICE stays minor until either limit is reached", () => {
   assert.equal(determineMaintenanceStage({ ...vehicle, vehicleTier: "luxury_bba", vehicleAgeYears: 3 }), "major");
 });
 
-test("EV stage takes precedence over mileage and age", () => {
-  assert.equal(determineMaintenanceStage({
-    ...vehicle, vehicleTier: "new_energy_ev", mileageKm: 80_000, vehicleAgeYears: 6,
-  }), "ev_regular");
+test("EV stays regular until either major service limit is reached", () => {
+  const ev = { ...vehicle, vehicleTier: "new_energy_ev" } as const;
+  assert.equal(determineMaintenanceStage(ev), "ev_regular");
+  assert.equal(determineMaintenanceStage({ ...ev, mileageKm: 40_000 }), "major");
+  assert.equal(determineMaintenanceStage({ ...ev, vehicleAgeYears: 3 }), "major");
+  assert.equal(determineMaintenanceStage({ ...ev, mileageKm: 80_000, vehicleAgeYears: 6 }), "major");
 });
 
 test("exact aliases survive OCR noise and resolve the correct tier", () => {
@@ -112,7 +114,20 @@ test("legitimate service and OEM suffixes still allow fuzzy matches", () => {
   }
 });
 
-test("search requires both strict price thresholds and a positive ceiling", () => {
+test("invoice lines need the full quantity and service covered by the benchmark", () => {
+  for (const name of ["火花塞", "单支火花塞", "火花塞1支", "火花塞×2支", "火花塞（6支）"]) {
+    assert.equal(matchBenchmarkItem(name, "mainstream_ice", "parts").matched, false, name);
+  }
+  for (const name of ["火花塞（4支）更换", "点火塞全套", "原厂铱金火花塞一套（4支）"]) {
+    assert.equal(matchBenchmarkItem(name, "mainstream_ice", "parts").standardId, "spark_plug", name);
+  }
+  assert.equal(matchBenchmarkItem("刹车油", "mainstream_ice", "labor").matched, false);
+  assert.equal(matchBenchmarkItem("机油机滤", "mainstream_ice", "parts").matched, false);
+  assert.equal(matchBenchmarkItem("机油机滤", "mainstream_ice", "labor").matched, false);
+  assert.equal(matchBenchmarkItem("机油机滤", "mainstream_ice", "package").standardId, "oil_filter_service");
+});
+
+test("search requires both strict price thresholds even for zero-cost upgrades", () => {
   const route = (name: string, quotedPrice: number) =>
     shouldTriggerLiveSearch({ quotedPrice }, matchBenchmarkItem(name, "mainstream_ice"));
   assert.deepEqual(route("空调滤芯", 500), { shouldSearch: false });
@@ -120,7 +135,8 @@ test("search requires both strict price thresholds and a positive ceiling", () =
   assert.equal(route("机油机滤", 580).shouldSearch, false);
   assert.equal(route("机油机滤", 900).shouldSearch, false);
   assert.equal(route("机油机滤", 900.01).shouldSearch, true);
-  assert.equal(route("缸内除碳", 999).shouldSearch, false);
+  assert.equal(route("缸内除碳", 500).shouldSearch, false);
+  assert.equal(route("缸内除碳", 999).shouldSearch, true);
 });
 
 const proposedCut: AuditedItem = {
@@ -502,6 +518,15 @@ test("sum check tolerates one cent and handles missing printed totals", () => {
   assert.equal(computeSumCheck(rows, 0).sumMismatch, true);
   assert.deepEqual(computeSumCheck(rows), { extractedTotal: 0.3, printedTotal: null, sumMismatch: false });
   assert.equal(computeSumCheck(rows, null).sumMismatch, false);
+});
+
+test("live quote checks use zero tolerance and still sum decimal prices exactly", () => {
+  const rows = [{ quotedPrice: 0.1 }, { quotedPrice: 0.2 }];
+  const strict = { toleranceCents: 0 };
+  assert.equal(computeSumCheck(rows, 0.3, strict).sumMismatch, false);
+  assert.equal(computeSumCheck(rows, 0.31, strict).sumMismatch, true);
+  assert.equal(computeSumCheck(rows, 0.29, strict).sumMismatch, true);
+  assert.equal(computeSumCheck(rows, null, strict).sumMismatch, false);
 });
 
 test("repeated decimal prices preserve the exact one-cent tolerance", () => {

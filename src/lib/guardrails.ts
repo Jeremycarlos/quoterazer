@@ -39,6 +39,7 @@ const evidenceStart = [faultCode.source, measurement.source].join("|");
 const imageHeader = /d\s*a\s*t\s*a\s*:\s*i\s*m\s*a\s*g\s*e\s*\/[\w.+-]+(?:;[\w.+/=-]+)*,\s*/;
 const imagePayload = String.raw`[a-z0-9+/%_-]*(?:[ \t]*[\r\n]+\s*(?!${evidenceStart})[a-z0-9+/%_-]+)*(?:\s*=){0,2}`;
 const imageUrl = new RegExp(imageHeader.source + imagePayload, "gi");
+const rawPayload = /(?:base64,[a-z0-9+/%_-]*|[a-z0-9+/]{80,})={0,2}/gi;
 const labeledVin = /(?:V\s*I\s*N(?:\s*No\.?)?|车架号|底盘号|(?:车辆)?识别(?:代号|代码|号码?|码))\s*(?:\(\s*V\s*I\s*N\s*[码号]?\s*\))?\s*[码号]?\s*[:：#=-]?\s*[A-HJ-NPR-Z0-9](?:[\s-]*[A-HJ-NPR-Z0-9]){16}/gi;
 const vin = /(?<![A-Z0-9])(?=[A-HJ-NPR-Z0-9]{0,16}\d)[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])/gi;
 const platePrefix = /(?:(?:车牌号码?|车牌|牌号|号牌|牌照)\s*[:：#]?\s*)?[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼]\s*[-·.]?\s*[A-HJ-NP-Z]\s*[-·.]?\s*/;
@@ -48,13 +49,14 @@ const plateSerial = /(?:[A-Z0-9][\s-]*){4}[A-Z0-9学警港澳挂试领使]/;
 const sixthCharacter = String.raw`([\s-]*)(?!${evidenceStart})([A-Z0-9])(?=${faultCode.source}|[^A-Z0-9]|$)`;
 const plate = new RegExp(platePrefix.source + "(" + plateSerial.source + ")(?:" + sixthCharacter + ")?", "gi");
 const landline = /(?:联系电话|电话|座机|固话|热线|tel)\s*[:：=-]?\s*(?:(?:\+|00)?86[\s.-]*)?(?:\(?\s*(?:0\d{2,3}|[12]\d)\s*\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}(?!\d)/gi;
+const standalonePhone = /(?<!\d)(?:(?:\+|00)?86[\s.-]*)?(?:\(0\d{2,3}\)|0\d{2,3}|400|800)[\s.-]*\d{3,4}[\s.-]*\d{4}(?!\d)/g;
 const mobile = /(?<!\d)(?:(?:\+|00)?86[\s.·_/-]*)?1[\s.·_/-]*[3-9](?:[\s.·_/-]*\d){9}(?!\d)/g;
 const partPrefix = /(?:OEM|零件号|配件号|件号|料号|配件|零件|空滤|机滤|滤芯|滤清器|火花塞|刹车片)\s*[:：#-]?\s*$/i;
 const contactCue = /微信|同号|WX|热线|咨询|联系|拨打|客服|电话|手机|致电|找.+(?:先生|女士)|Tel|Phone/i;
 
-const contactLabel = /(?:(?:车\s*主|客\s*户|驾\s*驶\s*[员人]|联\s*[系络]\s*人|送\s*修\s*人)(?:\s*(?:姓\s*名|名(?:\s*称)?|签\s*[字名]))?|姓\s*名)/;
+const contactLabel = /(?:(?:车\s*主|客\s*户|驾\s*驶\s*[员人]|联\s*[系络]\s*人|送\s*修\s*人)(?:\s*(?:姓\s*名|名(?:\s*称)?|签\s*[字名]))?|姓\s*名|owner(?:name)?)/i;
 const contactValue = /\([^()\n]{1,24}\)|\p{Script=Han}[\p{Script=Han}·]*(?:\s+\p{Script=Han}(?!\p{Script=Han})){0,3}|\p{Script=Latin}[\p{Script=Latin}.'’ -]*\p{Script=Latin}\d*/u;
-const contact = new RegExp(contactLabel.source + /\s*[:：=/-]?\s*/.source + "(" + contactValue.source + ")", "gu");
+const contact = new RegExp(contactLabel.source + /\s*[:：=/-]?\s*/.source + "(" + contactValue.source + ")", "giu");
 const symptomTerms = [
   "火花塞", "节气门", "发动机", "引擎", "冷却液", "防冻液", "变速箱", "变速器", "轮胎",
   "三电", "电池", "电机", "高压", "绝缘", "悬架", "转向", "异响", "抖动", "故障", "失火", "缺火", "亮灯", "报警",
@@ -66,11 +68,11 @@ const afterName = new RegExp([
   /\s+(?:ABS|ESP|SRS|OBD|DTC)\b|\s*[PBCU]\d[0-9A-F]{3}\b/.source,
 ].join("|"), "i");
 
-function scrubField(text: string, allowPartNumber: boolean) {
+function scrubField(text: string, allowPartNumber: boolean, replacement = mask) {
   const found = new Set<PiiType>();
   function redact(type: PiiType) {
     found.add(type);
-    return mask;
+    return replacement;
   }
 
   let value = text.replace(/[Ａ-Ｚａ-ｚ０-９]/g, char => char.normalize("NFKC"))
@@ -79,6 +81,7 @@ function scrubField(text: string, allowPartNumber: boolean) {
     .replace(/[•‧・]/g, "·")
     .replace(/[（【「]/g, "(").replace(/[）】」]/g, ")")
     .replace(imageUrl, () => redact("data_url"))
+    .replace(rawPayload, () => redact("data_url"))
     .replace(labeledVin, () => redact("vin"))
     .replace(vin, () => redact("vin"));
 
@@ -88,7 +91,7 @@ function scrubField(text: string, allowPartNumber: boolean) {
     if (allowOEM && /^\d{11}$/.test(number) && partPrefix.test(value.slice(0, index))) return number;
     return redact("phone");
   });
-  value = value.replace(landline, () => redact("phone"));
+  value = value.replace(landline, () => redact("phone")).replace(standalonePhone, () => redact("phone"));
 
   value = value.replace(plate, (match, serial: string, gap: string, last: string, index: number) => {
     if (!/\d/.test(match)) return match;
@@ -101,7 +104,8 @@ function scrubField(text: string, allowPartNumber: boolean) {
     return plateMask;
   });
   value = value.replace(contact, (match, candidate: string, index: number) => {
-    if (candidate.startsWith("(")) return passesPrompt(match, false) ? match : redact("name");
+    const owner = /^owner/i.test(match);
+    if (candidate.startsWith("(")) return !owner && passesPrompt(match, false) ? match : redact("name");
     // The candidate can end inside an OCR-split term or code (e.g. P0 in
     // P0A80). Look past it for the boundary, but replace only the match.
     const end = index + match.length;
@@ -110,7 +114,7 @@ function scrubField(text: string, allowPartNumber: boolean) {
     // Check the owner prefix separately: a joined phone label or warning can
     // hide the name boundary from the prompt's residual detector.
     const prefix = match.slice(0, match.length - suffix.length);
-    if (passesPrompt(prefix, false) && (!suffix || passesPrompt(match, false))) return match;
+    if (!owner && passesPrompt(prefix, false) && (!suffix || passesPrompt(match, false))) return match;
     return redact("name") + suffix;
   });
 
@@ -125,8 +129,8 @@ function scrubField(text: string, allowPartNumber: boolean) {
   return { scrubbed, piiFound: found.size > 0, matchedTypes: [...found] };
 }
 
-export function scrubPiiText(text: string) {
-  return scrubField(text, true);
+export function scrubPiiText(text: string, { allowPartNumber = true, replacement = mask } = {}) {
+  return scrubField(text, allowPartNumber, replacement);
 }
 
 export function scrubStage1ForStage2(stage1: Stage1Output, vehicleContext: AuditRequest["vehicleContext"]) {
@@ -247,13 +251,14 @@ export function validateLawCodes(lawCodes: readonly string[]) {
 // Check a complete reference at once. A whitelisted article or standard
 // does not authorize a more specific paragraph, item, part or edition.
 const ordinal = /[〇零一二两三四五六七八九十百千万0-9０-９]+/.source;
-const article = String.raw`第\s*${ordinal}\s*条(?:\s*(?:之\s*${ordinal}|第\s*[（(]?${ordinal}[）)]?\s*[款项]))*`;
+const clause = String.raw`(?:第\s*[（(]?|[（(])${ordinal}(?:[.．]${ordinal})*[）)]?\s*[编章节条款项目](?:之\s*${ordinal})?`;
 const title = /《[^《》\n]+》/.source;
 const standard = /(?:GB|JT|QC|DB(?:\s*[0-9０-９]{2,6}(?=\s*[/／]|\s+[0-9０-９]))?)(?:\s*[/／]\s*[TZ])?\s*[0-9０-９]+(?:\s*[.．—–－-]\s*[0-9０-９]+)*/.source;
-const citation = new RegExp(String.raw`(?:${title}|${standard})(?:\s*${article})?|${article}`, "gi");
+const identifier = /\b[A-Z]{2,}(?:[_-][A-Z]+)*[_-]\d+/.source;
+const citation = new RegExp(String.raw`(?:${title}|${standard}|${identifier}|${clause})(?:\s*${clause})*`, "gi");
 const removedCitation = "[未核实引用已移除]";
 
-function cleanCitations(text: string, extraRejectedCodes: Iterable<string>, stripped: Set<string>) {
+function cleanCitations(text: string, extraRejectedCodes: Iterable<string>, stripped: Set<string>, replacement = removedCitation) {
   // Match recognized references first so a rejected title cannot split an
   // approved article or leave a fabricated paragraph behind.
   const extras = [...new Set(extraRejectedCodes)]
@@ -264,12 +269,14 @@ function cleanCitations(text: string, extraRejectedCodes: Iterable<string>, stri
   return text.replace(pattern, code => {
     if (allowedCodes.has(code) || code === "《保养手册》") return code;
     stripped.add(code);
-    return removedCitation;
+    return replacement;
   });
 }
 
-export function sanitizeLawCitationsInText(text: string, extraRejectedCodes: Iterable<string> = []): string {
-  return cleanCitations(text, extraRejectedCodes, new Set());
+export function sanitizeLawCitationsInText(
+  text: string, extraRejectedCodes: Iterable<string> = [], replacement = removedCitation,
+): string {
+  return cleanCitations(text, extraRejectedCodes, new Set(), replacement);
 }
 
 export function sanitizeAuditLawCitations(item: AuditedItem) {

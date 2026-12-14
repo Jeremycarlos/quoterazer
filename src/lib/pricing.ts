@@ -13,7 +13,9 @@ function decimal(amount: number) {
 
 export function computeSumCheck(
   lineItems: ReadonlyArray<{ quotedPrice: number }>, printedTotal: number | null = null,
+  { toleranceCents = 1 }: { toleranceCents?: number } = {},
 ) {
+  if (!Number.isSafeInteger(toleranceCents) || toleranceCents < 0) throw new RangeError("Invalid cent tolerance");
   const rows = lineItems.map(item => decimal(item.quotedPrice));
   const printed = decimal(printedTotal ?? 0);
   const scale = rows.reduce((max, row) => Math.max(max, row.places), Math.max(2, printed.places));
@@ -21,10 +23,11 @@ export function computeSumCheck(
   const cent = 10n ** BigInt(scale - 2);
   const total = rows.reduce((sum, row) => sum + units(row), 0n);
   const difference = total - units(printed);
+  const tolerance = BigInt(toleranceCents) * cent;
   return {
     extractedTotal: Number((total + cent / 2n) / cent) / 100,
     printedTotal,
-    sumMismatch: printedTotal !== null && (difference > cent || difference < -cent),
+    sumMismatch: printedTotal !== null && (difference > tolerance || difference < -tolerance),
   };
 }
 
