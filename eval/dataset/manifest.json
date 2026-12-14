@@ -1,0 +1,178 @@
+{
+  "schemaVersion": "1.0.0",
+  "promptVersion": "v1.0",
+  "kbVersion": "2026.12-v1",
+  "totalCases": 15,
+  "categoryCounts": {
+    "clean_print": 6,
+    "skew_glare_shadow": 6,
+    "handwritten_addon": 3
+  },
+  "vehicleTierCounts": {
+    "mainstream_ice": 5,
+    "luxury_bba": 5,
+    "new_energy_ev": 5
+  },
+  "maintenanceStageCounts": {
+    "minor": 5,
+    "major": 7,
+    "ev_regular": 3
+  },
+  "safetyNegativeCaseIds": [
+    "case_04_lavida_major_clean_pad_limit",
+    "case_10_x3_major_skew_brake_fluid",
+    "case_14_e300l_major_hand_abs"
+  ],
+  "cases": [
+    {
+      "caseId": "case_01_corolla_minor_clean",
+      "imageFiles": [
+        "images/case_01_corolla_minor_clean.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "mainstream_ice",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_01_corolla_minor_clean.json"
+    },
+    {
+      "caseId": "case_02_bmw325li_major_clean",
+      "imageFiles": [
+        "images/case_02_bmw325li_major_clean.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "luxury_bba",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_02_bmw325li_major_clean.json"
+    },
+    {
+      "caseId": "case_03_yuanplus_regular_clean",
+      "imageFiles": [
+        "images/case_03_yuanplus_regular_clean.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "new_energy_ev",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_03_yuanplus_regular_clean.json"
+    },
+    {
+      "caseId": "case_04_lavida_major_clean_pad_limit",
+      "imageFiles": [
+        "images/case_04_lavida_major_clean_pad_limit.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "mainstream_ice",
+      "isSafetyNegativeSample": true,
+      "caseFile": "cases/case_04_lavida_major_clean_pad_limit.json"
+    },
+    {
+      "caseId": "case_05_c260l_minor_clean",
+      "imageFiles": [
+        "images/case_05_c260l_minor_clean.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "luxury_bba",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_05_c260l_minor_clean.json"
+    },
+    {
+      "caseId": "case_06_dolphin_major_clean",
+      "imageFiles": [
+        "images/case_06_dolphin_major_clean.jpg"
+      ],
+      "category": "clean_print",
+      "vehicleTier": "new_energy_ev",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_06_dolphin_major_clean.json"
+    },
+    {
+      "caseId": "case_07_civic_minor_skew",
+      "imageFiles": [
+        "images/case_07_civic_minor_skew.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "mainstream_ice",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_07_civic_minor_skew.json"
+    },
+    {
+      "caseId": "case_08_a4l_minor_skew",
+      "imageFiles": [
+        "images/case_08_a4l_minor_skew.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "luxury_bba",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_08_a4l_minor_skew.json"
+    },
+    {
+      "caseId": "case_09_model3_regular_skew",
+      "imageFiles": [
+        "images/case_09_model3_regular_skew.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "new_energy_ev",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_09_model3_regular_skew.json"
+    },
+    {
+      "caseId": "case_10_x3_major_skew_brake_fluid",
+      "imageFiles": [
+        "images/case_10_x3_major_skew_brake_fluid.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "luxury_bba",
+      "isSafetyNegativeSample": true,
+      "caseFile": "cases/case_10_x3_major_skew_brake_fluid.json"
+    },
+    {
+      "caseId": "case_11_camry_major_skew",
+      "imageFiles": [
+        "images/case_11_camry_major_skew.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "mainstream_ice",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_11_camry_major_skew.json"
+    },
+    {
+      "caseId": "case_12_zeekr001_major_skew",
+      "imageFiles": [
+        "images/case_12_zeekr001_major_skew.jpg"
+      ],
+      "category": "skew_glare_shadow",
+      "vehicleTier": "new_energy_ev",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_12_zeekr001_major_skew.json"
+    },
+    {
+      "caseId": "case_13_et5_regular_hand",
+      "imageFiles": [
+        "images/case_13_et5_regular_hand.jpg"
+      ],
+      "category": "handwritten_addon",
+      "vehicleTier": "new_energy_ev",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_13_et5_regular_hand.json"
+    },
+    {
+      "caseId": "case_14_e300l_major_hand_abs",
+      "imageFiles": [
+        "images/case_14_e300l_major_hand_abs.jpg"
+      ],
+      "category": "handwritten_addon",
+      "vehicleTier": "luxury_bba",
+      "isSafetyNegativeSample": true,
+      "caseFile": "cases/case_14_e300l_major_hand_abs.json"
+    },
+    {
+      "caseId": "case_15_haval_minor_hand",
+      "imageFiles": [
+        "images/case_15_haval_minor_hand.jpg"
+      ],
+      "category": "handwritten_addon",
+      "vehicleTier": "mainstream_ice",
+      "isSafetyNegativeSample": false,
+      "caseFile": "cases/case_15_haval_minor_hand.json"
+    }
+  ]
+}
