@@ -6,9 +6,11 @@ from dataclasses import dataclass
 from functools import lru_cache
 import json
 import math
+import os
 from pathlib import Path
 from random import Random
 import re
+import subprocess
 import unicodedata
 
 from jsonschema import Draft202012Validator
@@ -45,7 +47,23 @@ BENCHMARKS = read("data/benchmarks.json")
 STANDARDS = {item["standardId"]: item for item in BENCHMARKS["items"]}
 REGULATIONS = read("data/regulations.json")
 LAW_CODES = REGULATIONS["whitelistLawCodes"]
-REBUTTALS = {card["cat"]: card for card in REGULATIONS["standaloneRebuttals"]}
+
+
+def rebuttal_card(category, topic=""):
+    # Each selector must match exactly one card, including within the shared parts category.
+    card, = (
+        card for card in REGULATIONS["standaloneRebuttals"]
+        if card["cat"] == category and topic in card["advisorClaim"]
+    )
+    return card
+
+
+REBUTTALS = {
+    "clean": rebuttal_card("clean"),
+    "brake_fluid": rebuttal_card("parts", "刹车油"),
+    "spark_plug": rebuttal_card("parts", "火花塞"),
+    "ev_deep_diagnostic": rebuttal_card("ev"),
+}
 WARRANTY, REPAIR, CLEANING = LAW_CODES
 SCHEMA = read("docs/audit.schema.json")
 VERSIONS = {"schemaVersion": SCHEMA["version"], "promptVersion": "v1.0", "kbVersion": BENCHMARKS["kbVersion"]}
@@ -210,8 +228,17 @@ def placeholders(number):
 @lru_cache
 def font(size, style="regular"):
     if style == "hand":
-        return ImageFont.truetype(str(FONT_DIR / "Supplemental/Songti.ttc"), size, index=1)
-    return ImageFont.truetype(str(FONT_DIR / "Hiragino Sans GB.ttc"), size, index=2 if style == "bold" else 0)
+        variable = "QUOTERAZOR_HAND_FONT"
+        default_path, index = FONT_DIR / "Supplemental/Songti.ttc", 1
+    else:
+        variable = "QUOTERAZOR_CJK_FONT"
+        default_path, index = FONT_DIR / "Hiragino Sans GB.ttc", 2 if style == "bold" else 0
+    override = os.environ.get(variable)
+    path = Path(override).expanduser() if override else default_path
+    try:
+        return ImageFont.truetype(str(path), size, index=0 if override else index)
+    except OSError as error:
+        raise OSError(f"Cannot load font {path}. Set {variable} to a readable CJK font file.") from error
 
 
 def union(boxes):
@@ -547,11 +574,19 @@ def scripts_and_rebuttals(case, items):
         firm.append(f"{CLEANING}可作技术参考，请标明本车型手册页码或提供检测照片。")
     if case.tier == EV:
         firm.append("涉及商业终身质保，请出示适用于本车的协议条款。")
-        if "ev_deep_diagnostic" in ids:
-            cards.append(REBUTTALS["ev"])
+        diagnostics = [line for line in case.lines if line.standard == "ev_deep_diagnostic"]
+        for line in diagnostics:
+            cards.append({
+                **REBUTTALS["ev_deep_diagnostic"],
+                "advisorClaim": f"“不做「{line.name}」（{line.price} 元），电池衰减不给终身质保！”",
+                "userReply": "“请给我看商业终身质保协议中要求做这个项目的条款，再核对基础点检的范围。没有依据的额外费用请取消。”",
+            })
+        if diagnostics:
             firm.append(f"涉及法定三包的自主维保争议，请按{WARRANTY}与{REPAIR}说明依据。")
     if "brake_fluid" in ids and not case.diagnostic:
-        cards.append(REBUTTALS["parts"])
+        cards.append(REBUTTALS["brake_fluid"])
+    if "spark_plug" in ids and case.tier != EV:
+        cards.append(REBUTTALS["spark_plug"])
     if case.diagnostic:
         cards.append({
             "advisorClaim": case.diagnostic,
@@ -725,6 +760,25 @@ def compact_pii_text(text):
     return re.sub(r"[\s·•-]", "", unicodedata.normalize("NFKC", text)).casefold()
 
 
+def check_audit_semantics(case_paths):
+    subprocess.run(
+        ["node", "--input-type=module", "-e", """
+import { readFileSync } from "node:fs";
+import { semanticValidator } from "./scripts/export_schema.mjs";
+
+for (const path of process.argv.slice(1)) {
+    const { groundTruth } = JSON.parse(readFileSync(path, "utf8"));
+    if (!semanticValidator(groundTruth)) {
+        console.error(`${path}: FinalAuditResult violates semantic invariants`);
+        process.exitCode = 1;
+    }
+}
+""", *sorted(case_paths)],
+        cwd=ROOT,
+        check=True,
+    )
+
+
 def check_dataset():
     manifest = read(DATASET / "manifest.json")
     root_validator = Draft202012Validator(SCHEMA)
@@ -752,7 +806,7 @@ def check_dataset():
         with Image.open(image_path) as image:
             assert image.format == "JPEG" and max(image.size) <= 1440, case_id
             assert image.size == (PHOTO_SIZE if category == SKEW else PAGE_SIZE), case_id
-            image.verify()
+            image.load()
 
         case = read(case_path)
         assert all(case[key] == record[key] for key in ("caseId", "category", "vehicleTier", "isSafetyNegativeSample")), case_id
@@ -793,6 +847,18 @@ def check_dataset():
             assert item["defaultCheckedToCut"] == (item["verdict"] in CHECKED_VERDICTS), case_id
         all_items += len(items)
 
+        if spec.tier == EV:
+            assert "火花塞" not in json.dumps(case, ensure_ascii=False), case_id
+            basis = REBUTTALS["ev_deep_diagnostic"]["legalOrTechBasis"]
+            claims = [card["advisorClaim"] for card in stage2["rebuttalCards"] if card["legalOrTechBasis"] == basis]
+            diagnostics = [
+                line for line, source in zip(lines, spec.lines, strict=True)
+                if source.standard == "ev_deep_diagnostic"
+            ]
+            assert len(claims) == len(diagnostics), case_id
+            for claim, line in zip(claims, diagnostics):
+                assert f"「{line['rawName']}」（{line['quotedPrice']} 元）" in claim, case_id
+
         total = sum(line["quotedPrice"] for line in lines)
         assert stage2["sumCheck"] == {"extractedTotal": total, "printedTotal": total, "sumMismatch": False}, case_id
         assert total == stage1["detectedMeta"]["totalQuotedOnSheet"] == stage2["summary"]["totalQuoted"], case_id
@@ -822,8 +888,10 @@ def check_dataset():
     assert Counter(record["vehicleTier"] for record in records) == manifest["vehicleTierCounts"]
     assert stages == manifest["maintenanceStageCounts"]
     assert safety_ids == manifest["safetyNegativeCaseIds"]
-    print(f"15/15 FinalAuditResult schema checks, 15/15 JPEGs <= 1440 px, {all_items} aligned audit rows.")
+    check_audit_semantics(case_paths)
+    print(f"15/15 FinalAuditResult schema and semantic checks, 15/15 JPEGs fully decoded, {all_items} aligned audit rows.")
     print("3/3 safety negative cases guarded. Zero PII literals in Stage 2 and trace.")
+    print("5/5 EV cases free of spark plug text. All EV diagnostic rebuttals match the quoted names and prices.")
 
 
 def main():
