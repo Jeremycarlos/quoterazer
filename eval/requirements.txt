@@ -1,0 +1,4 @@
+jsonschema>=4.18,<5
+httpx>=0.27,<1
+pytest>=8,<10
+# Diagnostic notes use the repository's Node.js runtime and installed zod dependency.
