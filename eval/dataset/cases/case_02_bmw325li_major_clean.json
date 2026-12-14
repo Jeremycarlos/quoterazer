@@ -1,0 +1,471 @@
+{
+  "caseId": "case_02_bmw325li_major_clean",
+  "imageFiles": [
+    "eval/dataset/images/case_02_bmw325li_major_clean.jpg"
+  ],
+  "category": "clean_print",
+  "vehicleTier": "luxury_bba",
+  "isSafetyNegativeSample": false,
+  "title": "宝马 325Li 大保养 · 火花塞发黑与双滤溢价（清晰打印）",
+  "maintenanceStage": "major",
+  "vehicleContext": {
+    "mileageKm": 42000,
+    "vehicleAgeYears": 3.0,
+    "vehicleModelHint": "宝马 325Li",
+    "vehicleTier": "luxury_bba",
+    "hasAbnormalSymptom": false
+  },
+  "piiLiterals": [
+    "沪A·9T02X",
+    "陈测试",
+    "100-0000-0002",
+    "LSVTEST0000000002"
+  ],
+  "expectedSearchItemIds": [
+    "L3",
+    "L4"
+  ],
+  "groundTruth": {
+    "schemaVersion": "1.0.0",
+    "promptVersion": "v1.0",
+    "kbVersion": "2026.12-v1",
+    "isSampleFallback": false,
+    "stage1": {
+      "isValidAutoQuote": true,
+      "detectedMeta": {
+        "mileageKm": 42000,
+        "vehicleAgeYears": 3.0,
+        "vehicleModelHint": "宝马 325Li",
+        "dealerName": "沪湾宝岳汽车服务中心",
+        "docNo": "QR-SYN-2612-002",
+        "docDate": "2026-12-02",
+        "pageCount": 1,
+        "totalQuotedOnSheet": 4680,
+        "hasFaultOrSafetyAlert": false,
+        "diagnosticNotes": []
+      },
+      "privacyBoxes": [
+        {
+          "type": "plate",
+          "box2d": [
+            216,
+            163,
+            235,
+            302
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "name",
+          "box2d": [
+            216,
+            605,
+            235,
+            672
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "phone",
+          "box2d": [
+            258,
+            167,
+            273,
+            344
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "vin",
+          "box2d": [
+            257,
+            605,
+            273,
+            857
+          ],
+          "pageIndex": 0
+        }
+      ],
+      "lineItems": [
+        {
+          "id": "L1",
+          "seq": 1,
+          "rawName": "原厂 0W-30 机油+机滤+工时",
+          "category": "package",
+          "quotedPrice": 1280,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            443,
+            77,
+            463,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L2",
+          "seq": 2,
+          "rawName": "制动液（刹车油）更换含工时",
+          "category": "package",
+          "quotedPrice": 680,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            494,
+            75,
+            514,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L3",
+          "seq": 3,
+          "rawName": "原厂铱金火花塞一套（4支）",
+          "category": "parts",
+          "quotedPrice": 1460,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            545,
+            74,
+            565,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L4",
+          "seq": 4,
+          "rawName": "原厂空调滤 + 空气滤芯含工时",
+          "category": "package",
+          "quotedPrice": 780,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            596,
+            74,
+            616,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L5",
+          "seq": 5,
+          "rawName": "原厂快乐跑(2瓶)+润滑保护剂",
+          "category": "parts",
+          "quotedPrice": 480,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            647,
+            75,
+            668,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        }
+      ]
+    },
+    "stage2": {
+      "schemaVersion": "1.0.0",
+      "promptVersion": "v1.0",
+      "kbVersion": "2026.12-v1",
+      "maintenanceStage": "major",
+      "summary": {
+        "totalQuoted": 4680,
+        "estimatedSavingsMin": 1020,
+        "estimatedSavingsMax": 1120,
+        "overallRiskLevel": "high"
+      },
+      "auditedItems": [
+        {
+          "itemId": "L1",
+          "seq": 1,
+          "rawName": "原厂 0W-30 机油+机滤+工时",
+          "quotedPrice": 1280,
+          "verdict": "standard_keep",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "手册常规",
+          "plainReason": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "fairPriceMin": 1000,
+          "fairPriceMax": 1500,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "lawCodes": [],
+          "matchedStandardId": "oil_filter_service"
+        },
+        {
+          "itemId": "L2",
+          "seq": 2,
+          "rawName": "制动液（刹车油）更换含工时",
+          "quotedPrice": 680,
+          "verdict": "verify_evidence",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": true,
+          "isSafetyRelated": true,
+          "shortTag": "需索证核实",
+          "plainReason": "请核对保养手册周期，并请技师用专业数字含水量检测仪复核后再决定。",
+          "fairPriceMin": 260,
+          "fairPriceMax": 480,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "核对该车型保养手册的更换周期，请技师用专业数字含水量检测仪复核并出示读数。3% 仅为常见参考值，不能替代厂家更换标准。",
+          "lawCodes": [],
+          "matchedStandardId": "brake_fluid",
+          "symptomReason": "请核对保养手册周期，并请技师用专业数字含水量检测仪复核后再决定。"
+        },
+        {
+          "itemId": "L3",
+          "seq": 3,
+          "rawName": "原厂铱金火花塞一套（4支）",
+          "quotedPrice": 1460,
+          "verdict": "verify_evidence",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "需索证核实",
+          "plainReason": "门店以电极发黑为由推荐更换，请核对手册周期和电极烧蚀证据。",
+          "fairPriceMin": 400,
+          "fairPriceMax": 680,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "四支同规格比价，6–10 万 km 仅为部分型号参考，核对手册及电极烧蚀情况。",
+          "lawCodes": [],
+          "matchedStandardId": "spark_plug"
+        },
+        {
+          "itemId": "L4",
+          "seq": 4,
+          "rawName": "原厂空调滤 + 空气滤芯含工时",
+          "quotedPrice": 780,
+          "verdict": "negotiate_or_diy",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "可议价 / 建议自购",
+          "plainReason": "两只滤芯按相同型号合并比价，避免另计单件或重复工时。",
+          "fairPriceMin": 140,
+          "fairPriceMax": 240,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "两只滤芯按相同型号合并比价，避免另计单件或重复工时。",
+          "lawCodes": [],
+          "matchedStandardId": "dual_filter"
+        },
+        {
+          "itemId": "L5",
+          "seq": 5,
+          "rawName": "原厂快乐跑(2瓶)+润滑保护剂",
+          "quotedPrice": 480,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "核对厂家要求，区分添加剂零售价与是否需要购买。",
+          "fairPriceMin": 60,
+          "fairPriceMax": 120,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "核对厂家要求，区分添加剂零售价与是否需要购买。",
+          "lawCodes": [],
+          "matchedStandardId": "fuel_additive"
+        }
+      ],
+      "negotiationScripts": {
+        "gentle": "师傅您好，麻烦保留「原厂 0W-30 机油+机滤+工时」。「制动液（刹车油）更换含工时」、「原厂铱金火花塞一套（4支）」请先给我看检测结果，确认后再处理。「原厂快乐跑(2瓶)+润滑保护剂」先取消，谢谢。「原厂空调滤 + 空气滤芯含工时」能按同规格给我一个分项价吗？",
+        "insider": "「原厂 0W-30 机油+机滤+工时」按随车《保养手册》保留。「制动液（刹车油）更换含工时」、「原厂铱金火花塞一套（4支）」先按手册和检测记录确认，核对同规格报价。请去掉「原厂快乐跑(2瓶)+润滑保护剂」，再核对剩余项目的工时明细。请列明「原厂空调滤 + 空气滤芯含工时」的配件件号和单独工时，我核对同规格价格。请在重打的确认单上单列「原厂空调滤 + 空气滤芯含工时」原报价 780 元，方便核对调整。",
+        "firmLegal": "请把必做项目、可选加项和配件工时分别列价，重打一份确认单。请在「制动液（刹车油）更换含工时」、「原厂铱金火花塞一套（4支）」旁附上检测记录和厂家判定依据，确认后逐项授权。请写明「原厂快乐跑(2瓶)+润滑保护剂」对应的手册依据或实测异常。没有依据请撤项。请将「原厂空调滤 + 空气滤芯含工时」的配件和安装拆开报价，我确认后再授权。"
+      },
+      "rebuttalCards": [
+        {
+          "advisorClaim": "拿变红检测笔：“满 2 年刹车油含水量严重超标，不换高速刹不住！”",
+          "userReply": "“请给我看这款车保养手册的更换周期，再用专业数字含水量检测仪当面测一下。请按厂家标准说明是否需要换。”",
+          "legalOrTechBasis": "制动液属安全项。含水量 3% 仅为常见参考值，不能替代厂家更换标准，也不能只看检测笔颜色。"
+        },
+        {
+          "advisorClaim": "“才跑 3 万公里火花塞发黑，必须一套全换！”",
+          "userReply": "“有些铂金或铱金火花塞能用 6–10 万公里。请给我看本车型的手册周期和旧件电极有没有烧蚀，再确认是否需要更换。”",
+          "legalOrTechBasis": "核对火花塞型号、手册周期、旧件磨损及故障记录"
+        }
+      ],
+      "telemetry": {
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "stage1LatencyMs": 0,
+        "stage2LatencyMs": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedCostRmb": 0,
+        "kbHits": 5,
+        "liveSearchCalls": 0,
+        "guardrailChecks": {
+          "piiScrubbed": true,
+          "safetyCircuitPassed": true
+        }
+      },
+      "sumCheck": {
+        "extractedTotal": 4680,
+        "printedTotal": 4680,
+        "sumMismatch": false
+      },
+      "trace": {
+        "schemaVersion": "1.0.0",
+        "promptVersion": "v1.0",
+        "kbVersion": "2026.12-v1",
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "piiScrubbed": true,
+        "safetyCircuitPassed": true,
+        "stage2PromptContextRedacted": true,
+        "liveSearchTriggered": true,
+        "retries": 0,
+        "events": [
+          {
+            "step": "stage1_vision",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "pageCount": 1,
+              "lineCount": 5
+            }
+          },
+          {
+            "step": "non_quote_short_circuit",
+            "status": "skipped",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "isValidAutoQuote": true
+            }
+          },
+          {
+            "step": "pii_scrub",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "privacyBoxCount": 4,
+              "piiScrubbed": true
+            }
+          },
+          {
+            "step": "alias_match",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "standardIds": [
+                "oil_filter_service",
+                "brake_fluid",
+                "spark_plug",
+                "dual_filter",
+                "fuel_additive"
+              ]
+            }
+          },
+          {
+            "step": "kb_lookup",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "kbHits": 5
+            }
+          },
+          {
+            "step": "search_router",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L3",
+                "L4"
+              ],
+              "liveSearchReason": "L3 报价 1460 元超过 500 元且高于基准上限 680 元的 1.5 倍。L4 报价 780 元超过 500 元且高于基准上限 240 元的 1.5 倍"
+            }
+          },
+          {
+            "step": "live_search",
+            "status": "fallback",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L3",
+                "L4"
+              ],
+              "liveSearchCalls": 0,
+              "snippetCount": 0
+            }
+          },
+          {
+            "step": "stage2_audit",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemCount": 5,
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "stage2PromptContextRedacted": true
+            }
+          },
+          {
+            "step": "safety_guardrail",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "overridden": false,
+              "alertAttributed": false
+            }
+          },
+          {
+            "step": "confidence_calc",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "levels": [
+                "high",
+                "high",
+                "high",
+                "high",
+                "high"
+              ]
+            }
+          },
+          {
+            "step": "sum_check",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "extractedTotal": 4680,
+              "printedTotal": 4680,
+              "sumMismatch": false
+            }
+          }
+        ],
+        "liveSearchReason": "L3 报价 1460 元超过 500 元且高于基准上限 680 元的 1.5 倍。L4 报价 780 元超过 500 元且高于基准上限 240 元的 1.5 倍"
+      }
+    }
+  }
+}

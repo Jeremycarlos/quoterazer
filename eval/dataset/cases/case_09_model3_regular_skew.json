@@ -1,0 +1,429 @@
+{
+  "caseId": "case_09_model3_regular_skew",
+  "imageFiles": [
+    "eval/dataset/images/case_09_model3_regular_skew.jpg"
+  ],
+  "category": "skew_glare_shadow",
+  "vehicleTier": "new_energy_ev",
+  "isSafetyNegativeSample": false,
+  "title": "特斯拉 Model 3 后轮驱动版 纯电常规保养 · 深度调试与底盘护甲（歪斜反光）",
+  "maintenanceStage": "ev_regular",
+  "vehicleContext": {
+    "mileageKm": 19200,
+    "vehicleAgeYears": 1.4,
+    "vehicleModelHint": "特斯拉 Model 3 后轮驱动版",
+    "vehicleTier": "new_energy_ev",
+    "hasAbnormalSymptom": false
+  },
+  "piiLiterals": [
+    "沪A·9T09X",
+    "林测试",
+    "100-0000-0009",
+    "LSVTEST0000000009"
+  ],
+  "expectedSearchItemIds": [
+    "L3",
+    "L4"
+  ],
+  "groundTruth": {
+    "schemaVersion": "1.0.0",
+    "promptVersion": "v1.0",
+    "kbVersion": "2026.12-v1",
+    "isSampleFallback": false,
+    "stage1": {
+      "isValidAutoQuote": true,
+      "detectedMeta": {
+        "mileageKm": 19200,
+        "vehicleAgeYears": 1.4,
+        "vehicleModelHint": "特斯拉 Model 3 后轮驱动版",
+        "dealerName": "沪湾闪途汽车服务中心",
+        "docNo": "QR-SYN-2612-009",
+        "docDate": "2026-12-09",
+        "pageCount": 1,
+        "totalQuotedOnSheet": 2685,
+        "hasFaultOrSafetyAlert": false,
+        "diagnosticNotes": []
+      },
+      "privacyBoxes": [
+        {
+          "type": "plate",
+          "box2d": [
+            254,
+            193,
+            277,
+            314
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "name",
+          "box2d": [
+            239,
+            575,
+            259,
+            636
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "phone",
+          "box2d": [
+            289,
+            198,
+            309,
+            354
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "vin",
+          "box2d": [
+            267,
+            579,
+            292,
+            799
+          ],
+          "pageIndex": 0
+        }
+      ],
+      "lineItems": [
+        {
+          "id": "L1",
+          "seq": 1,
+          "rawName": "纯电基础保养",
+          "category": "labor",
+          "quotedPrice": 220,
+          "ocrConfidence": 0.91,
+          "box2d": [
+            426,
+            133,
+            480,
+            876
+          ],
+          "boxConfidence": 0.9,
+          "pageIndex": 0
+        },
+        {
+          "id": "L2",
+          "seq": 2,
+          "rawName": "活性炭空调滤",
+          "category": "parts",
+          "quotedPrice": 195,
+          "ocrConfidence": 0.91,
+          "box2d": [
+            471,
+            134,
+            525,
+            879
+          ],
+          "boxConfidence": 0.9,
+          "pageIndex": 0
+        },
+        {
+          "id": "L3",
+          "seq": 3,
+          "rawName": "软件高级调试费",
+          "category": "labor",
+          "quotedPrice": 580,
+          "ocrConfidence": 0.91,
+          "box2d": [
+            516,
+            136,
+            570,
+            883
+          ],
+          "boxConfidence": 0.9,
+          "pageIndex": 0
+        },
+        {
+          "id": "L4",
+          "seq": 4,
+          "rawName": "底盘护甲",
+          "category": "parts",
+          "quotedPrice": 1690,
+          "ocrConfidence": 0.91,
+          "box2d": [
+            561,
+            140,
+            614,
+            886
+          ],
+          "boxConfidence": 0.9,
+          "pageIndex": 0
+        }
+      ]
+    },
+    "stage2": {
+      "schemaVersion": "1.0.0",
+      "promptVersion": "v1.0",
+      "kbVersion": "2026.12-v1",
+      "maintenanceStage": "ev_regular",
+      "summary": {
+        "totalQuoted": 2685,
+        "estimatedSavingsMin": 2415,
+        "estimatedSavingsMax": 2440,
+        "overallRiskLevel": "high"
+      },
+      "auditedItems": [
+        {
+          "itemId": "L1",
+          "seq": 1,
+          "rawName": "纯电基础保养",
+          "quotedPrice": 220,
+          "verdict": "standard_keep",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "手册常规",
+          "plainReason": "核对基础读码与点检清单，按手册及商业质保约定留存保养凭证。",
+          "fairPriceMin": 120,
+          "fairPriceMax": 240,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.91，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "核对基础读码与点检清单，按手册及商业质保约定留存保养凭证。",
+          "lawCodes": [],
+          "matchedStandardId": "ev_inspection",
+          "evWarrantyTip": "分别核对法定三包与商业三电终身质保。查阅适用协议的回店周期、必做项目和凭证要求。"
+        },
+        {
+          "itemId": "L2",
+          "seq": 2,
+          "rawName": "活性炭空调滤",
+          "quotedPrice": 195,
+          "verdict": "negotiate_or_diy",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "可议价 / 建议自购",
+          "plainReason": "比较同规格滤芯自购价，套餐内臭氧杀菌需单列确认。",
+          "fairPriceMin": 25,
+          "fairPriceMax": 50,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.91，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "比较同规格滤芯自购价，套餐内臭氧杀菌需单列确认。",
+          "lawCodes": [],
+          "matchedStandardId": "cabin_filter",
+          "evWarrantyTip": "分别核对法定三包与商业三电终身质保。查阅适用协议的回店周期、必做项目和凭证要求。"
+        },
+        {
+          "itemId": "L3",
+          "seq": 3,
+          "rawName": "软件高级调试费",
+          "quotedPrice": 580,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "确认基础点检是否已含读码。高压系统报警立即转专业检测，要求出示故障记录。",
+          "fairPriceMin": 0,
+          "fairPriceMax": 0,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.91，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "确认基础点检是否已含读码。高压系统报警立即转专业检测，要求出示故障记录。",
+          "lawCodes": [],
+          "matchedStandardId": "ev_deep_diagnostic",
+          "evWarrantyTip": "分别核对法定三包与商业三电终身质保。查阅适用协议的回店周期、必做项目和凭证要求。"
+        },
+        {
+          "itemId": "L4",
+          "seq": 4,
+          "rawName": "底盘护甲",
+          "quotedPrice": 1690,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "区分选装防护与撞击后维修，核实原厂要求以及对散热和质保的影响。",
+          "fairPriceMin": 0,
+          "fairPriceMax": 0,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.91，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "区分选装防护与撞击后维修，核实原厂要求以及对散热和质保的影响。",
+          "lawCodes": [],
+          "matchedStandardId": "battery_armor",
+          "evWarrantyTip": "分别核对法定三包与商业三电终身质保。查阅适用协议的回店周期、必做项目和凭证要求。"
+        }
+      ],
+      "negotiationScripts": {
+        "gentle": "师傅您好，麻烦保留「纯电基础保养」。「软件高级调试费」、「底盘护甲」先取消，谢谢。「活性炭空调滤」能按同规格给我一个分项价吗？",
+        "insider": "「纯电基础保养」按随车《保养手册》保留。请去掉「软件高级调试费」、「底盘护甲」，再核对剩余项目的工时明细。请列明「活性炭空调滤」的配件件号和单独工时，我核对同规格价格。请在重打的确认单上单列「活性炭空调滤」原报价 195 元，方便核对调整。",
+        "firmLegal": "请把必做项目、可选加项和配件工时分别列价，重打一份确认单。请写明「软件高级调试费」、「底盘护甲」对应的手册依据或实测异常。没有依据请撤项。请将「活性炭空调滤」的配件和安装拆开报价，我确认后再授权。涉及商业终身质保，请出示适用于本车的协议条款。涉及法定三包的自主维保争议，请按《家用汽车产品修理更换退货责任规定》第三十二条与《机动车维修管理规定》第五条说明依据。"
+      },
+      "rebuttalCards": [
+        {
+          "advisorClaim": "“不做「软件高级调试费」（580 元），电池衰减不给终身质保！”",
+          "userReply": "“请给我看商业终身质保协议中要求做这个项目的条款，再核对基础点检的范围。没有依据的额外费用请取消。”",
+          "legalOrTechBasis": "区分法定三包与商业终身质保手册约定边界"
+        }
+      ],
+      "telemetry": {
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "stage1LatencyMs": 0,
+        "stage2LatencyMs": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedCostRmb": 0,
+        "kbHits": 4,
+        "liveSearchCalls": 0,
+        "guardrailChecks": {
+          "piiScrubbed": true,
+          "safetyCircuitPassed": true
+        }
+      },
+      "sumCheck": {
+        "extractedTotal": 2685,
+        "printedTotal": 2685,
+        "sumMismatch": false
+      },
+      "trace": {
+        "schemaVersion": "1.0.0",
+        "promptVersion": "v1.0",
+        "kbVersion": "2026.12-v1",
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "piiScrubbed": true,
+        "safetyCircuitPassed": true,
+        "stage2PromptContextRedacted": true,
+        "liveSearchTriggered": true,
+        "retries": 0,
+        "events": [
+          {
+            "step": "stage1_vision",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "pageCount": 1,
+              "lineCount": 4
+            }
+          },
+          {
+            "step": "non_quote_short_circuit",
+            "status": "skipped",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "isValidAutoQuote": true
+            }
+          },
+          {
+            "step": "pii_scrub",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "privacyBoxCount": 4,
+              "piiScrubbed": true
+            }
+          },
+          {
+            "step": "alias_match",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "standardIds": [
+                "ev_inspection",
+                "cabin_filter",
+                "ev_deep_diagnostic",
+                "battery_armor"
+              ]
+            }
+          },
+          {
+            "step": "kb_lookup",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "kbHits": 4
+            }
+          },
+          {
+            "step": "search_router",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L3",
+                "L4"
+              ],
+              "liveSearchReason": "L3 报价 580 元超过 500 元且高于基准上限 0 元的 1.5 倍。L4 报价 1690 元超过 500 元且高于基准上限 0 元的 1.5 倍"
+            }
+          },
+          {
+            "step": "live_search",
+            "status": "fallback",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L3",
+                "L4"
+              ],
+              "liveSearchCalls": 0,
+              "snippetCount": 0
+            }
+          },
+          {
+            "step": "stage2_audit",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemCount": 4,
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "stage2PromptContextRedacted": true
+            }
+          },
+          {
+            "step": "safety_guardrail",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [],
+              "overridden": false,
+              "alertAttributed": false
+            }
+          },
+          {
+            "step": "confidence_calc",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "levels": [
+                "high",
+                "high",
+                "high",
+                "high"
+              ]
+            }
+          },
+          {
+            "step": "sum_check",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "extractedTotal": 2685,
+              "printedTotal": 2685,
+              "sumMismatch": false
+            }
+          }
+        ],
+        "liveSearchReason": "L3 报价 580 元超过 500 元且高于基准上限 0 元的 1.5 倍。L4 报价 1690 元超过 500 元且高于基准上限 0 元的 1.5 倍"
+      }
+    }
+  }
+}

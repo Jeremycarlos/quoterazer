@@ -1,0 +1,466 @@
+{
+  "caseId": "case_01_corolla_minor_clean",
+  "imageFiles": [
+    "eval/dataset/images/case_01_corolla_minor_clean.jpg"
+  ],
+  "category": "clean_print",
+  "vehicleTier": "mainstream_ice",
+  "isSafetyNegativeSample": false,
+  "title": "丰田卡罗拉 1.2T 小保养 · 清洗连环套（清晰打印）",
+  "maintenanceStage": "minor",
+  "vehicleContext": {
+    "mileageKm": 20000,
+    "vehicleAgeYears": 1.5,
+    "vehicleModelHint": "丰田卡罗拉 1.2T",
+    "vehicleTier": "mainstream_ice",
+    "hasAbnormalSymptom": false
+  },
+  "piiLiterals": [
+    "沪A·9T01X",
+    "林测试",
+    "100-0000-0001",
+    "LSVTEST0000000001"
+  ],
+  "expectedSearchItemIds": [
+    "L2"
+  ],
+  "groundTruth": {
+    "schemaVersion": "1.0.0",
+    "promptVersion": "v1.0",
+    "kbVersion": "2026.12-v1",
+    "isSampleFallback": false,
+    "stage1": {
+      "isValidAutoQuote": true,
+      "detectedMeta": {
+        "mileageKm": 20000,
+        "vehicleAgeYears": 1.5,
+        "vehicleModelHint": "丰田卡罗拉 1.2T",
+        "dealerName": "沪湾丰禾汽车服务中心",
+        "docNo": "QR-SYN-2612-001",
+        "docDate": "2026-12-01",
+        "pageCount": 1,
+        "totalQuotedOnSheet": 1860,
+        "hasFaultOrSafetyAlert": false,
+        "diagnosticNotes": []
+      },
+      "privacyBoxes": [
+        {
+          "type": "plate",
+          "box2d": [
+            216,
+            163,
+            235,
+            302
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "name",
+          "box2d": [
+            216,
+            604,
+            235,
+            672
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "phone",
+          "box2d": [
+            258,
+            167,
+            273,
+            340
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "vin",
+          "box2d": [
+            257,
+            605,
+            273,
+            853
+          ],
+          "pageIndex": 0
+        }
+      ],
+      "lineItems": [
+        {
+          "id": "L1",
+          "seq": 1,
+          "rawName": "原厂 0W-20 全合成机油+机滤（含工时）",
+          "category": "package",
+          "quotedPrice": 480,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            443,
+            77,
+            463,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L2",
+          "seq": 2,
+          "rawName": "发动机内部深度清洗套餐",
+          "category": "package",
+          "quotedPrice": 520,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            494,
+            75,
+            514,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L3",
+          "seq": 3,
+          "rawName": "节气门及进气道雾化除碳",
+          "category": "labor",
+          "quotedPrice": 420,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            545,
+            74,
+            565,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L4",
+          "seq": 4,
+          "rawName": "三元催化免拆深度养护剂",
+          "category": "parts",
+          "quotedPrice": 260,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            596,
+            74,
+            616,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L5",
+          "seq": 5,
+          "rawName": "空调管路臭氧杀菌",
+          "category": "labor",
+          "quotedPrice": 180,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            647,
+            75,
+            667,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        }
+      ]
+    },
+    "stage2": {
+      "schemaVersion": "1.0.0",
+      "promptVersion": "v1.0",
+      "kbVersion": "2026.12-v1",
+      "maintenanceStage": "minor",
+      "summary": {
+        "totalQuoted": 1860,
+        "estimatedSavingsMin": 1380,
+        "estimatedSavingsMax": 1380,
+        "overallRiskLevel": "high"
+      },
+      "auditedItems": [
+        {
+          "itemId": "L1",
+          "seq": 1,
+          "rawName": "原厂 0W-20 全合成机油+机滤（含工时）",
+          "quotedPrice": 480,
+          "verdict": "standard_keep",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "手册常规",
+          "plainReason": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "fairPriceMin": 400,
+          "fairPriceMax": 600,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "lawCodes": [],
+          "matchedStandardId": "oil_filter_service"
+        },
+        {
+          "itemId": "L2",
+          "seq": 2,
+          "rawName": "发动机内部深度清洗套餐",
+          "quotedPrice": 520,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "无异常时常规免做。价格为确需清洗时的参考，先核实故障码和实拍证据。",
+          "fairPriceMin": 150,
+          "fairPriceMax": 300,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "GB/T 18344。无异常时常规免做。价格为确需清洗时的参考，先核实故障码和实拍证据。",
+          "lawCodes": [
+            "GB/T 18344"
+          ],
+          "matchedStandardId": "engine_internal_flush"
+        },
+        {
+          "itemId": "L3",
+          "seq": 3,
+          "rawName": "节气门及进气道雾化除碳",
+          "quotedPrice": 420,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "无异常时常规免做。怠速不稳时先索取检测记录和节气门照片。",
+          "fairPriceMin": 80,
+          "fairPriceMax": 150,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "GB/T 18344。无异常时常规免做。怠速不稳时先索取检测记录和节气门照片。",
+          "lawCodes": [
+            "GB/T 18344"
+          ],
+          "matchedStandardId": "throttle_clean"
+        },
+        {
+          "itemId": "L4",
+          "seq": 4,
+          "rawName": "三元催化免拆深度养护剂",
+          "quotedPrice": 260,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "无故障时不默认购买养护剂。排放报警需先查故障码。",
+          "fairPriceMin": 0,
+          "fairPriceMax": 0,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "GB/T 18344。无故障时不默认购买养护剂。排放报警需先查故障码。",
+          "lawCodes": [
+            "GB/T 18344"
+          ],
+          "matchedStandardId": "catalytic_clean"
+        },
+        {
+          "itemId": "L5",
+          "seq": 5,
+          "rawName": "空调管路臭氧杀菌",
+          "quotedPrice": 180,
+          "verdict": "suggest_cut",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "建议删减",
+          "plainReason": "无霉味可免做，参考价按替代滤芯计算。持续异味需查明原因。",
+          "fairPriceMin": 25,
+          "fairPriceMax": 50,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "无霉味可免做，参考价按替代滤芯计算。持续异味需查明原因。",
+          "lawCodes": [],
+          "matchedStandardId": "ac_deodorize"
+        }
+      ],
+      "negotiationScripts": {
+        "gentle": "师傅您好，麻烦保留「原厂 0W-20 全合成机油+机滤（含工时）」。「发动机内部深度清洗套餐」、「节气门及进气道雾化除碳」、「三元催化免拆深度养护剂」、「空调管路臭氧杀菌」先取消，谢谢。",
+        "insider": "「原厂 0W-20 全合成机油+机滤（含工时）」按随车《保养手册》保留。请去掉「发动机内部深度清洗套餐」、「节气门及进气道雾化除碳」、「三元催化免拆深度养护剂」、「空调管路臭氧杀菌」，再核对剩余项目的工时明细。请在重打的确认单上单列「发动机内部深度清洗套餐」原报价 520 元，方便核对调整。",
+        "firmLegal": "请把必做项目、可选加项和配件工时分别列价，重打一份确认单。请写明「发动机内部深度清洗套餐」、「节气门及进气道雾化除碳」、「三元催化免拆深度养护剂」、「空调管路臭氧杀菌」对应的手册依据或实测异常。没有依据请撤项。GB/T 18344可作技术参考，请标明本车型手册页码或提供检测照片。"
+      },
+      "rebuttalCards": [
+        {
+          "advisorClaim": "“2万公里必须做发动机内部清洗和油路除碳，不然直喷车会拉缸！”",
+          "userReply": "“麻烦翻一下随车《保养手册》哪一页强制要求 2 万公里洗油路和进气道？或者把内窥镜照片和故障码拿给我看，没实测证据我只按手册做基础项。”",
+          "legalOrTechBasis": "国标 GB/T 18344 · 结合随车《保养手册》及实车检测核实清洗必要性"
+        }
+      ],
+      "telemetry": {
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "stage1LatencyMs": 0,
+        "stage2LatencyMs": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedCostRmb": 0,
+        "kbHits": 5,
+        "liveSearchCalls": 0,
+        "guardrailChecks": {
+          "piiScrubbed": true,
+          "safetyCircuitPassed": true
+        }
+      },
+      "sumCheck": {
+        "extractedTotal": 1860,
+        "printedTotal": 1860,
+        "sumMismatch": false
+      },
+      "trace": {
+        "schemaVersion": "1.0.0",
+        "promptVersion": "v1.0",
+        "kbVersion": "2026.12-v1",
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "piiScrubbed": true,
+        "safetyCircuitPassed": true,
+        "stage2PromptContextRedacted": true,
+        "liveSearchTriggered": true,
+        "retries": 0,
+        "events": [
+          {
+            "step": "stage1_vision",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "pageCount": 1,
+              "lineCount": 5
+            }
+          },
+          {
+            "step": "non_quote_short_circuit",
+            "status": "skipped",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "isValidAutoQuote": true
+            }
+          },
+          {
+            "step": "pii_scrub",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "privacyBoxCount": 4,
+              "piiScrubbed": true
+            }
+          },
+          {
+            "step": "alias_match",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "standardIds": [
+                "oil_filter_service",
+                "engine_internal_flush",
+                "throttle_clean",
+                "catalytic_clean",
+                "ac_deodorize"
+              ]
+            }
+          },
+          {
+            "step": "kb_lookup",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "kbHits": 5
+            }
+          },
+          {
+            "step": "search_router",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "liveSearchReason": "L2 报价 520 元超过 500 元且高于基准上限 300 元的 1.5 倍"
+            }
+          },
+          {
+            "step": "live_search",
+            "status": "fallback",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "liveSearchCalls": 0,
+              "snippetCount": 0
+            }
+          },
+          {
+            "step": "stage2_audit",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemCount": 5,
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "stage2PromptContextRedacted": true
+            }
+          },
+          {
+            "step": "safety_guardrail",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [],
+              "overridden": false,
+              "alertAttributed": false
+            }
+          },
+          {
+            "step": "confidence_calc",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "levels": [
+                "high",
+                "high",
+                "high",
+                "high",
+                "high"
+              ]
+            }
+          },
+          {
+            "step": "sum_check",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "extractedTotal": 1860,
+              "printedTotal": 1860,
+              "sumMismatch": false
+            }
+          }
+        ],
+        "liveSearchReason": "L2 报价 520 元超过 500 元且高于基准上限 300 元的 1.5 倍"
+      }
+    }
+  }
+}

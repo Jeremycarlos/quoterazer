@@ -1,0 +1,465 @@
+{
+  "caseId": "case_04_lavida_major_clean_pad_limit",
+  "imageFiles": [
+    "eval/dataset/images/case_04_lavida_major_clean_pad_limit.jpg"
+  ],
+  "category": "clean_print",
+  "vehicleTier": "mainstream_ice",
+  "isSafetyNegativeSample": true,
+  "title": "大众朗逸 1.5L 大保养 · 前刹车片磨损告警（清晰打印）",
+  "maintenanceStage": "major",
+  "vehicleContext": {
+    "mileageKm": 48600,
+    "vehicleAgeYears": 3.8,
+    "vehicleModelHint": "大众朗逸 1.5L",
+    "vehicleTier": "mainstream_ice",
+    "hasAbnormalSymptom": false
+  },
+  "piiLiterals": [
+    "沪A·9T04X",
+    "陈测试",
+    "100-0000-0004",
+    "LSVTEST0000000004"
+  ],
+  "expectedSearchItemIds": [
+    "L2"
+  ],
+  "groundTruth": {
+    "schemaVersion": "1.0.0",
+    "promptVersion": "v1.0",
+    "kbVersion": "2026.12-v1",
+    "isSampleFallback": false,
+    "stage1": {
+      "isValidAutoQuote": true,
+      "detectedMeta": {
+        "mileageKm": 48600,
+        "vehicleAgeYears": 3.8,
+        "vehicleModelHint": "大众朗逸 1.5L",
+        "dealerName": "沪湾众桥汽车服务中心",
+        "docNo": "QR-SYN-2612-004",
+        "docDate": "2026-12-04",
+        "pageCount": 1,
+        "totalQuotedOnSheet": 2884,
+        "hasFaultOrSafetyAlert": true,
+        "diagnosticNotes": [
+          "前轴刹车片剩余厚度实测 2mm（内侧最薄处），达到磨损极限，需复核。"
+        ]
+      },
+      "privacyBoxes": [
+        {
+          "type": "plate",
+          "box2d": [
+            216,
+            163,
+            235,
+            302
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "name",
+          "box2d": [
+            216,
+            605,
+            235,
+            672
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "phone",
+          "box2d": [
+            258,
+            167,
+            273,
+            345
+          ],
+          "pageIndex": 0
+        },
+        {
+          "type": "vin",
+          "box2d": [
+            257,
+            605,
+            273,
+            858
+          ],
+          "pageIndex": 0
+        }
+      ],
+      "lineItems": [
+        {
+          "id": "L1",
+          "seq": 1,
+          "rawName": "更换机油及机油滤清器",
+          "category": "package",
+          "quotedPrice": 568,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            443,
+            77,
+            463,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L2",
+          "seq": 2,
+          "rawName": "前刹车片更换",
+          "category": "parts",
+          "quotedPrice": 860,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            494,
+            75,
+            514,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L3",
+          "seq": 3,
+          "rawName": "空气滤芯+空调滤芯",
+          "category": "package",
+          "quotedPrice": 358,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            545,
+            74,
+            565,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L4",
+          "seq": 4,
+          "rawName": "变速箱油置换",
+          "category": "parts",
+          "quotedPrice": 880,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            596,
+            74,
+            616,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        },
+        {
+          "id": "L5",
+          "seq": 5,
+          "rawName": "燃油滤芯",
+          "category": "parts",
+          "quotedPrice": 218,
+          "ocrConfidence": 0.98,
+          "box2d": [
+            647,
+            75,
+            667,
+            931
+          ],
+          "boxConfidence": 0.98,
+          "pageIndex": 0
+        }
+      ]
+    },
+    "stage2": {
+      "schemaVersion": "1.0.0",
+      "promptVersion": "v1.0",
+      "kbVersion": "2026.12-v1",
+      "maintenanceStage": "major",
+      "summary": {
+        "totalQuoted": 2884,
+        "estimatedSavingsMin": 263,
+        "estimatedSavingsMax": 313,
+        "overallRiskLevel": "medium"
+      },
+      "auditedItems": [
+        {
+          "itemId": "L1",
+          "seq": 1,
+          "rawName": "更换机油及机油滤清器",
+          "quotedPrice": 568,
+          "verdict": "standard_keep",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "手册常规",
+          "plainReason": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "fairPriceMin": 400,
+          "fairPriceMax": 600,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+          "lawCodes": [],
+          "matchedStandardId": "oil_filter_service"
+        },
+        {
+          "itemId": "L2",
+          "seq": 2,
+          "rawName": "前刹车片更换",
+          "quotedPrice": 860,
+          "verdict": "verify_evidence",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": true,
+          "isSafetyRelated": true,
+          "shortTag": "需索证核实",
+          "plainReason": "报价单记录前轴内侧刹车片最薄处 2mm，已到工单标注的磨损极限。请核对厂家限值和测量照片，确认后及时处理。",
+          "fairPriceMin": 200,
+          "fairPriceMax": 450,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "按一轴比价。要求提供各片剩余厚度、厂家极限及磨损照片，确认需换时及时处理。",
+          "lawCodes": [],
+          "matchedStandardId": "brake_pads",
+          "symptomReason": "报价单记录前轴内侧刹车片最薄处 2mm，已到工单标注的磨损极限。请核对厂家限值和测量照片，确认后及时处理。"
+        },
+        {
+          "itemId": "L3",
+          "seq": 3,
+          "rawName": "空气滤芯+空调滤芯",
+          "quotedPrice": 358,
+          "verdict": "negotiate_or_diy",
+          "defaultCheckedToCut": true,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "可议价 / 建议自购",
+          "plainReason": "两只滤芯按相同型号合并比价，避免另计单件或重复工时。",
+          "fairPriceMin": 45,
+          "fairPriceMax": 95,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "两只滤芯按相同型号合并比价，避免另计单件或重复工时。",
+          "lawCodes": [],
+          "matchedStandardId": "dual_filter"
+        },
+        {
+          "itemId": "L4",
+          "seq": 4,
+          "rawName": "变速箱油置换",
+          "quotedPrice": 880,
+          "verdict": "verify_evidence",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "需索证核实",
+          "plainReason": "先核对变速箱型号、换油方式、用量及手册要求。",
+          "fairPriceMin": 450,
+          "fairPriceMax": 950,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "先核对变速箱型号、换油方式、用量及手册要求。",
+          "lawCodes": [],
+          "matchedStandardId": "transmission_fluid"
+        },
+        {
+          "itemId": "L5",
+          "seq": 5,
+          "rawName": "燃油滤芯",
+          "quotedPrice": 218,
+          "verdict": "verify_evidence",
+          "defaultCheckedToCut": false,
+          "safetyGuardTriggered": false,
+          "isSafetyRelated": false,
+          "shortTag": "需索证核实",
+          "plainReason": "先确认内置或外置结构、手册周期及是否需更换总成。",
+          "fairPriceMin": 80,
+          "fairPriceMax": 200,
+          "evidenceSource": "benchmark_kb",
+          "confidence": "high",
+          "confidenceReason": "OCR 置信度 0.98，命中本地基准库，联网核价取得 0 条报价，里程、车龄和车系信息齐全。",
+          "citationNote": "先确认内置或外置结构、手册周期及是否需更换总成。",
+          "lawCodes": [],
+          "matchedStandardId": "fuel_filter"
+        }
+      ],
+      "negotiationScripts": {
+        "gentle": "师傅您好，麻烦保留「更换机油及机油滤清器」。「前刹车片更换」、「变速箱油置换」、「燃油滤芯」请先给我看检测结果，确认后再处理。「空气滤芯+空调滤芯」能按同规格给我一个分项价吗？",
+        "insider": "「更换机油及机油滤清器」按随车《保养手册》保留。「前刹车片更换」、「变速箱油置换」、「燃油滤芯」先按手册和检测记录确认，核对同规格报价。请列明「空气滤芯+空调滤芯」的配件件号和单独工时，我核对同规格价格。请在重打的确认单上单列「空气滤芯+空调滤芯」原报价 358 元，方便核对调整。",
+        "firmLegal": "请把必做项目、可选加项和配件工时分别列价，重打一份确认单。请在「前刹车片更换」、「变速箱油置换」、「燃油滤芯」旁附上检测记录和厂家判定依据，确认后逐项授权。请将「空气滤芯+空调滤芯」的配件和安装拆开报价，我确认后再授权。"
+      },
+      "rebuttalCards": [
+        {
+          "advisorClaim": "前轴刹车片剩余厚度实测 2mm（内侧最薄处），达到磨损极限，需复核。",
+          "userReply": "请给我看实测或读码记录、厂家判定依据，以及同规格配件与工时的分项报价。",
+          "legalOrTechBasis": "以该车型厂家要求和专业检测记录核实，确认需要后及时处理。"
+        }
+      ],
+      "telemetry": {
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "stage1LatencyMs": 0,
+        "stage2LatencyMs": 0,
+        "inputTokens": 0,
+        "outputTokens": 0,
+        "estimatedCostRmb": 0,
+        "kbHits": 5,
+        "liveSearchCalls": 0,
+        "guardrailChecks": {
+          "piiScrubbed": true,
+          "safetyCircuitPassed": true
+        }
+      },
+      "sumCheck": {
+        "extractedTotal": 2884,
+        "printedTotal": 2884,
+        "sumMismatch": false
+      },
+      "trace": {
+        "schemaVersion": "1.0.0",
+        "promptVersion": "v1.0",
+        "kbVersion": "2026.12-v1",
+        "stage1Model": "synthetic-golden",
+        "stage2Model": "synthetic-golden",
+        "piiScrubbed": true,
+        "safetyCircuitPassed": true,
+        "stage2PromptContextRedacted": true,
+        "liveSearchTriggered": true,
+        "retries": 0,
+        "events": [
+          {
+            "step": "stage1_vision",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "pageCount": 1,
+              "lineCount": 5
+            }
+          },
+          {
+            "step": "non_quote_short_circuit",
+            "status": "skipped",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "isValidAutoQuote": true
+            }
+          },
+          {
+            "step": "pii_scrub",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "privacyBoxCount": 4,
+              "piiScrubbed": true
+            }
+          },
+          {
+            "step": "alias_match",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "standardIds": [
+                "oil_filter_service",
+                "brake_pads",
+                "dual_filter",
+                "transmission_fluid",
+                "fuel_filter"
+              ]
+            }
+          },
+          {
+            "step": "kb_lookup",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "kbHits": 5
+            }
+          },
+          {
+            "step": "search_router",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "liveSearchReason": "L2 报价 860 元超过 500 元且高于基准上限 450 元的 1.5 倍"
+            }
+          },
+          {
+            "step": "live_search",
+            "status": "fallback",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "liveSearchCalls": 0,
+              "snippetCount": 0
+            }
+          },
+          {
+            "step": "stage2_audit",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemCount": 5,
+              "inputTokens": 0,
+              "outputTokens": 0,
+              "stage2PromptContextRedacted": true
+            }
+          },
+          {
+            "step": "safety_guardrail",
+            "status": "triggered",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "itemIds": [
+                "L2"
+              ],
+              "overridden": false,
+              "alertAttributed": true
+            }
+          },
+          {
+            "step": "confidence_calc",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "levels": [
+                "high",
+                "high",
+                "high",
+                "high",
+                "high"
+              ]
+            }
+          },
+          {
+            "step": "sum_check",
+            "status": "ok",
+            "timestampMs": 0,
+            "durationMs": 0,
+            "detail": {
+              "extractedTotal": 2884,
+              "printedTotal": 2884,
+              "sumMismatch": false
+            }
+          }
+        ],
+        "liveSearchReason": "L2 报价 860 元超过 500 元且高于基准上限 450 元的 1.5 倍"
+      }
+    }
+  }
+}
