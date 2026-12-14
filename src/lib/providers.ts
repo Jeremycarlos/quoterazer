@@ -1,0 +1,118 @@
+import { createGoogleGenerativeAI } from "@ai-sdk/google";
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateObject, wrapLanguageModel, type LanguageModel, type Prompt } from "ai";
+import type { z } from "zod/v4";
+import type { AuditRequest } from "../types/audit.ts";
+
+type Override = AuditRequest["modelOverride"];
+type Stage = "stage1" | "stage2";
+
+const providers = {
+  google: { key: "GOOGLE_GENERATIVE_AI_API_KEY", stage1: "gemini-2.5-flash", stage2: "gemini-2.5-flash" },
+  openrouter: { key: "OPENROUTER_API_KEY", stage1: "google/gemini-2.5-flash", stage2: "deepseek/deepseek-chat-v3-0324" },
+  openai: { key: "OPENAI_API_KEY", stage1: "gpt-4o-mini", stage2: "gpt-4o-mini" },
+  deepseek: { key: "DEEPSEEK_API_KEY", stage1: "", stage2: "deepseek-chat" },
+  dashscope: { key: "DASHSCOPE_API_KEY", stage1: "qwen-vl-max", stage2: "qwen-plus" },
+  "openai-compatible": { key: "OPENAI_API_KEY", stage1: "gpt-4o-mini", stage2: "gpt-4o-mini" },
+};
+type Provider = keyof typeof providers;
+const preference: Record<Stage, Provider[]> = {
+  stage1: ["google", "openrouter", "dashscope", "openai"],
+  stage2: ["deepseek", "openrouter", "google", "dashscope", "openai"],
+};
+
+export interface ResolvedModel {
+  model: LanguageModel;
+  provider: string;
+  modelId: string;
+  displayModel: string;
+}
+
+function settings(stage: Stage, override: Override) {
+  const prefix = `QUOTERAZOR_${stage.toUpperCase()}_`;
+  const configured = process.env[prefix + "PROVIDER"]?.trim();
+  const selected = override?.[`${stage}Provider`] ?? (configured ||
+    preference[stage].find(name => process.env[providers[name].key]?.trim()));
+  if (!selected || !Object.hasOwn(providers, selected)) return;
+  const provider = selected as Provider;
+  const spec = providers[provider];
+  const apiKey = process.env[spec.key]?.trim();
+  const envModel = !configured || configured === provider ? process.env[prefix + "MODEL"]?.trim() : undefined;
+  const modelId = override?.[`${stage}Model`] ?? (envModel || spec[stage]);
+  if (!apiKey || !/^[a-zA-Z0-9][\w.:/-]{0,199}$/.test(modelId)) return;
+  const baseURL = {
+    google: undefined,
+    openrouter: "https://openrouter.ai/api/v1",
+    openai: process.env.OPENAI_BASE_URL?.trim() || undefined,
+    deepseek: "https://api.deepseek.com/v1",
+    dashscope: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    "openai-compatible": process.env.OPENAI_BASE_URL?.trim(),
+  }[provider];
+  if (provider === "openai-compatible" && !baseURL) return;
+  return { apiKey, baseURL, provider, modelId };
+}
+
+export function hasConfiguredModelKeys(override?: Override): boolean {
+  return Boolean(settings("stage1", override) && settings("stage2", override));
+}
+
+function resolve(stage: Stage, override: Override): ResolvedModel {
+  const config = settings(stage, override);
+  if (!config) throw new Error("未配置有效的审单模型或密钥");
+  const { apiKey, baseURL, provider, modelId } = config;
+  const model = provider === "google"
+    ? createGoogleGenerativeAI({ apiKey })(modelId)
+    : wrapLanguageModel({
+        model: createOpenAI({ apiKey, baseURL }).chat(modelId),
+        // Retain the SDK's Zod validation but use json_object on the wire.
+        // Some gateways reject json_schema even with strict validation off.
+        middleware: {
+          transformParams: async ({ params }) => params.responseFormat?.type === "json"
+            ? { ...params, responseFormat: { type: "json" } } : params,
+        },
+      });
+  return { model, provider, modelId, displayModel: `${provider}/${modelId}` };
+}
+
+export const resolveStage1Model = (override?: Override) => resolve("stage1", override);
+export const resolveStage2Model = (override?: Override) => resolve("stage2", override);
+
+type GenerationOptions = Prompt & {
+  model: LanguageModel;
+  schema: z.ZodType;
+  abortSignal: AbortSignal;
+  maxRetries: number;
+};
+export type GenerateObjectImpl = (options: GenerationOptions) => Promise<{
+  object: unknown;
+  usage?: { inputTokens?: number; outputTokens?: number };
+}>;
+
+export async function generateValidated<T>(
+  model: ResolvedModel, schema: z.ZodType<T>, prompt: Prompt,
+  generateObjectImpl?: GenerateObjectImpl, timeoutMs = 30_000, signal?: AbortSignal,
+) {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const abortSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
+  const options = { ...prompt, model: model.model, maxRetries: 0, abortSignal };
+  try {
+    // Stage 1 contains coordinate tuples, which cannot be expressed in
+    // Gemini's schema subset. Use JSON mode there and validate locally.
+    const result = generateObjectImpl
+      ? await generateObjectImpl({ ...options, schema })
+      : await generateObject({
+          ...options, schema,
+          providerOptions: model.provider === "google" ? { google: { structuredOutputs: !prompt.messages } } : undefined,
+        });
+    abortSignal.throwIfAborted();
+    const object = typeof result.object === "string" ? JSON.parse(result.object) : result.object;
+    return {
+      value: schema.parse(object),
+      inputTokens: result.usage?.inputTokens ?? 0,
+      outputTokens: result.usage?.outputTokens ?? 0,
+    };
+  } catch {
+    // SDK errors can contain request headers, image bytes and model responses.
+    throw new Error(abortSignal.aborted ? "模型请求超时或已取消" : "模型请求或输出校验失败");
+  }
+}
