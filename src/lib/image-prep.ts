@@ -100,19 +100,30 @@ function pageLimit(value: number) {
   return Number.isNaN(value) ? 0 : Math.max(0, Math.min(MAX_UPLOAD_PAGES, Math.floor(value)));
 }
 
+function requirePageCapacity(count: number, remaining: number, source: string) {
+  if (count > remaining) {
+    const limit = remaining ? `最多还能添加 ${remaining} 页` : "已达页数上限";
+    throw new RangeError(`${source}，${limit}。本次选择的文件均未导入，请减少页数后重试。`);
+  }
+}
+
 export async function renderPdfFileToPages(file: File, startPageIndex = 0, maxPages = MAX_UPLOAD_PAGES): Promise<PreparedPage[]> {
   const start = pageLimit(startPageIndex);
   const limit = Math.min(pageLimit(maxPages), MAX_UPLOAD_PAGES - start);
-  if (!limit) return [];
+  requirePageCapacity(1, limit, "无法添加 PDF");
   if (typeof window === "undefined") throw new Error("请在浏览器中打开 PDF。");
 
   const pdfjsLib = await import("pdfjs-dist");
   pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("pdfjs-dist/build/pdf.worker.min.mjs", import.meta.url).toString();
-  const task = pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false });
+  const task = pdfjsLib.getDocument({
+    data: await file.arrayBuffer(), isEvalSupported: false,
+    cMapUrl: "/pdfjs/cmaps/", cMapPacked: true,
+  });
   try {
     const pdf = await task.promise;
+    requirePageCapacity(pdf.numPages, limit, `《${file.name}》共 ${pdf.numPages} 页`);
     const pages: PreparedPage[] = [];
-    for (let i = 0; i < Math.min(pdf.numPages, limit); i++) {
+    for (let i = 0; i < pdf.numPages; i++) {
       const page = await pdf.getPage(i + 1);
       const original = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale: MAX_LONG_EDGE / Math.max(original.width, original.height) });
@@ -139,12 +150,13 @@ export async function prepareUploadFiles(
 ): Promise<PreparedPage[]> {
   const pages: PreparedPage[] = [];
   const existing = pageLimit(existingCount);
-  const limit = pageLimit(maxTotalPages);
+  const capacity = Math.max(0, pageLimit(maxTotalPages) - existing);
+  requirePageCapacity(files.length, capacity, `已选择 ${files.length} 个文件`);
   for (const file of Array.from(files)) {
     const nextIndex = existing + pages.length;
-    if (nextIndex >= limit) break;
+    requirePageCapacity(pages.length + 1, capacity, `所选文件至少有 ${pages.length + 1} 页`);
     if (file.type.toLowerCase() === "application/pdf" || /\.pdf$/i.test(file.name)) {
-      pages.push(...await renderPdfFileToPages(file, nextIndex, limit - nextIndex));
+      pages.push(...await renderPdfFileToPages(file, nextIndex, capacity - pages.length));
     } else {
       pages.push(await prepareImageFile(file, nextIndex));
     }

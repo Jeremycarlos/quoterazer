@@ -18,8 +18,8 @@ export const tierLabels: Record<VehicleTier, string> = {
 };
 
 export function previewMaintenanceStage({ vehicleTier, mileageKm, vehicleAgeYears }: VehicleContext): MaintenanceStage {
-  if (vehicleTier === "new_energy_ev") return "ev_regular";
-  return mileageKm >= 40_000 || vehicleAgeYears >= 3 ? "major" : "minor";
+  if (mileageKm >= 40_000 || vehicleAgeYears >= 3) return "major";
+  return vehicleTier === "new_energy_ev" ? "ev_regular" : "minor";
 }
 
 export function mileageText(mileageKm?: number, vehicleAgeYears?: number) {

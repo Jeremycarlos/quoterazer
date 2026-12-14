@@ -107,6 +107,14 @@ type Tone = typeof tones[number][0];
 function makeScript(summary: AuditReviewSummary, tone: Tone) {
   const describe = (items: AuditReviewSummary["items"]) => items.map(item =>
     `「${item.rawName}」（${formatMoney(item.price)}）`).join("、");
+  if (summary.symptomActive) {
+    const request = {
+      gentle: "师傅您好，车子有异常，麻烦帮我逐项确认原因。",
+      insider: "车辆有异常症状，请逐项说明与症状的关联，并对照手册核实保养周期。",
+      firmLegal: "车辆有异常症状，请逐项提供书面检测依据和费用明细。",
+    };
+    return `${request[tone]}针对${describe(summary.items)}，请先出示故障码截图或实测数据，核实后我再确认施工项目。`;
+  }
   const keep = describe(summary.kept.filter(item => item.verdict !== "verify_evidence")) || "经确认的基础项目";
   const cut = describe(summary.checked.filter(item => item.verdict !== "verify_evidence"));
   const verify = describe(summary.items.filter(item => item.verdict === "verify_evidence"));
@@ -125,12 +133,13 @@ export function TeleprompterSheet({ summary, rebuttalCards, ...sheet }: SheetPro
 }) {
   const [tone, setTone] = useState<Tone>("gentle");
   const text = makeScript(summary, tone);
+  const cards = summary.symptomActive ? [] : rebuttalCards;
   return <SheetFrame {...sheet} title="现场沟通提词器">
     <Segments options={tones} value={tone} onChange={setTone} label="话术语气" />
     <div className="script-tele">{text}</div>
-    <CopyButton primary value={text} label="一键复制 / 照读砍价话术" />
-    {rebuttalCards.length > 0 && <h3 className="mt-3.5 text-[11.5px] font-semibold text-[var(--ink-3)]">顾问常见恐吓 1 句话反击</h3>}
-    {rebuttalCards.map((card, i) => <RebuttalCard key={card.advisorClaim} card={card} first={i === 0} />)}
+    <CopyButton primary value={text} label={summary.symptomActive ? "复制索证话术" : "一键复制 / 照读砍价话术"} />
+    {cards.length > 0 && <h3 className="mt-3.5 text-[11.5px] font-semibold text-[var(--ink-3)]">顾问常见恐吓 1 句话反击</h3>}
+    {cards.map((card, i) => <RebuttalCard key={card.advisorClaim} card={card} first={i === 0} />)}
   </SheetFrame>;
 }
 

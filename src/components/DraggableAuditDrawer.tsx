@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
 import type { PreparedPage } from "@/lib/image-prep";
-import { normalizeSafetyText, type AuditedItem, type FinalAuditResult, type Verdict } from "@/types/audit";
+import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
 import type { QuoteRazorTheme } from "./PhoneFrameShell";
 import { SpatialReceiptCanvas, verdictPresentation } from "./SpatialReceiptCanvas";
@@ -20,6 +20,7 @@ export interface ReviewItem extends AuditedItem {
   checked: boolean;
 }
 export interface AuditReviewSummary {
+  symptomActive: boolean;
   items: ReviewItem[];
   checked: ReviewItem[];
   kept: ReviewItem[];
@@ -62,32 +63,37 @@ export function netSavingsText({ netSavingsMin, netSavingsMax }: AuditReviewSumm
     : `${formatMoney(netSavingsMin)}–${formatMoney(netSavingsMax).slice(1)}`;
 }
 
-const symptomSensitiveIds = new Set([
-  "ev_deep_diagnostic", "spark_plug", "throttle_clean", "engine_carbon_clean",
-  "engine_internal_flush", "coolant", "transmission_fluid",
-]);
-const symptomSensitiveName = /火花塞|节气门|发动机|引擎|冷却液|变速箱|轮胎|三电|电池|悬架|转向|正时|链条|皮带|异响|漏油|漏液|抖动|故障|失火|亮灯/;
+function reviewItem(item: AuditedItem, review: AuditReviewState): ReviewItem {
+  const edited = Object.hasOwn(review.editedPrices, item.itemId) ? review.editedPrices[item.itemId] : undefined;
+  const price = edited ?? item.quotedPrice;
+  const checked = Object.hasOwn(review.checked, item.itemId) ? review.checked[item.itemId] : undefined;
+  const current = { ...item, price, checked: checked ?? item.defaultCheckedToCut };
 
-function rerouted(item: AuditedItem, symptomActive: boolean) {
-  if (!symptomActive || (item.verdict !== "suggest_cut" && item.verdict !== "negotiate_or_diy")) return false;
-  return item.isSafetyRelated || item.safetyGuardTriggered || !item.matchedStandardId ||
-    symptomSensitiveIds.has(item.matchedStandardId) || symptomSensitiveName.test(normalizeSafetyText(item.rawName));
+  if (review.symptomActive) {
+    return {
+      ...current, verdict: "verify_evidence", shortTag: verdictPresentation.verify_evidence.label,
+      safetyGuardTriggered: true, defaultCheckedToCut: false, checked: false,
+      plainReason: item.symptomReason ?? (item.verdict === "verify_evidence" ? item.plainReason
+        : "车辆有异常症状，请先核对故障码、检测记录和手册要求，再决定是否施工。"),
+    };
+  }
+
+  if (price === item.quotedPrice) return current;
+  if (item.verdict === "negotiate_or_diy" && price <= item.fairPriceMax) {
+    return {
+      ...current, verdict: "verify_evidence", shortTag: "需重新核价",
+      defaultCheckedToCut: false, checked: checked ?? false,
+      plainReason: price >= item.fairPriceMin
+        ? "已按修改后金额重算，落入参考区间内，建议重新核实。"
+        : "已按修改后金额重算，低于参考区间，建议重新核实规格和工时。",
+    };
+  }
+  return { ...current, plainReason: item.verdict === "verify_evidence"
+    ? `价格已修改，需重新核实。${item.plainReason}` : "价格已修改，需重新核实项目范围和报价。" };
 }
 
 export function computeAuditSummary(result: FinalAuditResult, review: AuditReviewState = emptyReview): AuditReviewSummary {
-  const items = result.stage2.auditedItems.map(item => {
-    const guarded = rerouted(item, review.symptomActive);
-    const defaultChecked = !guarded && item.defaultCheckedToCut;
-    const editedPrice = Object.hasOwn(review.editedPrices, item.itemId) ? review.editedPrices[item.itemId] : undefined;
-    const checked = Object.hasOwn(review.checked, item.itemId) ? review.checked[item.itemId] : undefined;
-    return {
-      ...item,
-      verdict: guarded ? "verify_evidence" as const : item.verdict,
-      price: editedPrice ?? item.quotedPrice,
-      checked: checked ?? defaultChecked,
-      plainReason: guarded ? item.symptomReason ?? "请先核对故障记录和检测结果，再决定是否施工。" : item.plainReason,
-    };
-  });
+  const items = result.stage2.auditedItems.map(item => reviewItem(item, review));
   const checked = items.filter(item => item.checked);
   const kept = items.filter(item => !item.checked);
   const total = (list: readonly ReviewItem[]) => list.reduce((sum, item) => sum + inCents(item.price), 0);
@@ -97,7 +103,7 @@ export function computeAuditSummary(result: FinalAuditResult, review: AuditRevie
   const diyCost = (field: "fairPriceMin" | "fairPriceMax") => diy.reduce((sum, item) => sum + inCents(item[field]), 0);
   const { printedTotal } = result.stage2.sumCheck;
   return {
-    items, checked, kept, printedTotal,
+    symptomActive: review.symptomActive, items, checked, kept, printedTotal,
     sumMismatch: printedTotal !== null && extracted !== inCents(printedTotal),
     extractedTotal: extracted / 100, storePay: (extracted - rawCut) / 100, storeSavings: rawCut / 100,
     netSavingsMin: Math.max(0, rawCut - diyCost("fairPriceMax")) / 100,
@@ -150,8 +156,8 @@ function priceAdvisory(item: ReviewItem, ocrConfidence?: number) {
   return "行情置信度偏低，仅作估算";
 }
 
-function AuditCard({ item, spotlight, flagged, ocrConfidence, onFocusItem, onCheck, onEdit }: {
-  item: ReviewItem; spotlight: boolean; flagged: boolean; ocrConfidence?: number; onFocusItem: () => void;
+function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onFocusItem, onCheck, onEdit }: {
+  item: ReviewItem; symptomActive: boolean; spotlight: boolean; flagged: boolean; ocrConfidence?: number; onFocusItem: () => void;
   onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
 }) {
   const checking = item.verdict === "verify_evidence";
@@ -162,7 +168,7 @@ function AuditCard({ item, spotlight, flagged, ocrConfidence, onFocusItem, onChe
     }}>
     <div className="ac-row">
       <input type="checkbox" className="ac-chk" aria-label={`勾选第 ${item.seq} 项 ${item.rawName}`}
-        checked={item.checked} onChange={event => onCheck(event.target.checked)} />
+        disabled={symptomActive} checked={item.checked} onChange={event => onCheck(event.target.checked)} />
       <div className="ac-main">
         <div className="ac-top">
           <button type="button" className="ac-name text-left" onClick={onFocusItem}>#{item.seq} {item.rawName}</button>
@@ -171,13 +177,16 @@ function AuditCard({ item, spotlight, flagged, ocrConfidence, onFocusItem, onChe
         <div className="ac-sub">
           <VerdictBadge verdict={item.verdict} />
           <span className="ac-fair tabular text-right">
-            {advisory ?? (item.fairPriceMax > 0 ? `参考 ${formatMoney(item.fairPriceMin)}–${formatMoney(item.fairPriceMax).slice(1)}`
-              : checking ? "核实后询价" : "常规免做 ¥0")}
+            {item.fairPriceMax > 0 ? `参考 ${formatMoney(item.fairPriceMin)}–${formatMoney(item.fairPriceMax).slice(1)}`
+              : checking ? "核实后询价" : !advisory && "常规免做 ¥0"}
+            {advisory && <span className="block">{advisory}</span>}
           </span>
         </div>
         <p className="ac-brief">{item.plainReason}</p>
         {checking && item.checked && <div className="ac-warn" role="status">
-          安全件提醒：请先向顾问索取实测数据或照片，确认后再决定是否取消。
+          {item.isSafetyRelated || item.safetyGuardTriggered
+            ? "安全件提醒：请先向顾问索取实测数据或照片，确认后再决定是否取消。"
+            : "请先核实项目范围、配件规格和工时，再确认是否调整。"}
         </div>}
         <details className="ac-more">
           <summary>查看依据与置信度 <ChevronDown size={11} aria-hidden="true" /></summary>
@@ -199,11 +208,16 @@ function detentHeight(detent: DrawerDetent, stageHeight: number) {
   return Math.min(max, detent === "peek" ? 48 : Math.max(48, Math.round(stageHeight * 0.48)));
 }
 
+const reportIds = new WeakMap<FinalAuditResult, number>();
+let nextReportId = 0;
+
 export function DraggableAuditDrawer(props: DraggableAuditDrawerProps) {
-  const { result, auditId, pages } = props;
-  const identity = auditId ?? (pages?.length ? pages.map(page => page.id).join("/") :
-    result.sampleKey ?? result.stage1.detectedMeta.docNo ?? result.stage1.lineItems.map(item => item.id).join("/"));
-  return <AuditReport key={identity} {...props} />;
+  let id = reportIds.get(props.result);
+  if (id === undefined) {
+    id = ++nextReportId;
+    reportIds.set(props.result, id);
+  }
+  return <AuditReport key={`${id}/${props.auditId ?? ""}`} {...props} />;
 }
 
 function AuditReport({
@@ -211,7 +225,7 @@ function AuditReport({
   maskPii: controlledMask, onMaskPiiChange, fallbackMode: controlledFallback, onFallbackModeChange,
   theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onToast,
 }: DraggableAuditDrawerProps) {
-  const [localReview, setReview] = useState<AuditReviewState>(() => ({ ...emptyReview, symptomActive: vehicleContext?.hasAbnormalSymptom ?? false }));
+  const [localReview, setReview] = useState<AuditReviewState>(emptyReview);
   const [localMask, setMask] = useState(true);
   const [localFallback, setFallback] = useState(false);
   const [detent, setDetent] = useState<DrawerDetent>(initialDetent);
@@ -226,7 +240,9 @@ function AuditReport({
   const currentDetent = useRef(initialDetent);
   const drag = useRef<{ pointer: number; y: number; height: number } | null>(null);
 
-  const review = controlledReview ?? localReview;
+  const draft = controlledReview ?? localReview;
+  const vehicleHasSymptoms = vehicleContext?.hasAbnormalSymptom ?? false;
+  const review = vehicleHasSymptoms ? { ...draft, symptomActive: true } : draft;
   const mask = controlledMask ?? localMask;
   const fallback = controlledFallback ?? localFallback;
   const summary = computeAuditSummary(result, review);
@@ -344,11 +360,9 @@ function AuditReport({
 
   function toggleSymptoms() {
     const symptomActive = !review.symptomActive;
-    const checked = { ...review.checked };
-    result.stage2.auditedItems.filter(item => rerouted(item, true)).forEach(item => { delete checked[item.itemId]; });
-    updateReview({ ...review, checked, symptomActive });
+    updateReview({ ...review, checked: {}, symptomActive });
     drawerScroll.current?.scrollTo({ top: 0, behavior: "smooth" });
-    onToast?.(symptomActive ? "已启安全熔断：相关项转入「需索证核实」" : "已关闭熔断并恢复相关项默认勾选");
+    onToast?.(symptomActive ? "已启安全熔断，全部项目需索证核实" : "已关闭熔断并恢复默认勾选");
   }
 
   function changeSpotlight(id: string, origin: "paper" | "card") {
@@ -357,13 +371,15 @@ function AuditReport({
   }
 
   function renderCard(item: ReviewItem) {
-    return <AuditCard key={item.itemId} item={item} spotlight={spotlight?.id === item.itemId}
+    return <AuditCard key={item.itemId} item={item} symptomActive={review.symptomActive} spotlight={spotlight?.id === item.itemId}
       flagged={suspectLine?.id === item.itemId} ocrConfidence={ocrById.get(item.itemId)}
       onFocusItem={() => changeSpotlight(item.itemId, "card")}
       onCheck={checked => updateReview({ ...review, checked: { ...review.checked, [item.itemId]: checked } })}
       onEdit={price => {
         if (price === item.price) return;
-        updateReview({ ...review, editedPrices: { ...review.editedPrices, [item.itemId]: price } });
+        const checked = { ...review.checked };
+        if (item.verdict === "negotiate_or_diy" && price <= item.fairPriceMax) delete checked[item.itemId];
+        updateReview({ ...review, checked, editedPrices: { ...review.editedPrices, [item.itemId]: price } });
         onToast?.("已校准金额并重算");
       }} />;
   }
@@ -392,7 +408,8 @@ function AuditReport({
     </div>
     <div className="qr-kpi-controls">
       <button type="button" className={`r-pill ${review.symptomActive ? "active" : ""}`}
-        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已启安全熔断" : "有异响/故障灯？"}</button>
+        disabled={vehicleHasSymptoms} title={vehicleHasSymptoms ? "车况已标记异常，全部项目需索证核实" : undefined}
+        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已启安全熔断" : "有异响/抖动/故障灯？"}</button>
       <label className="r-pill"><input type="checkbox" checked={mask} onChange={event => {
         if (controlledMask === undefined) setMask(event.target.checked);
         onMaskPiiChange?.(event.target.checked);
@@ -429,7 +446,7 @@ function AuditReport({
             }}>恢复</button>}
           </div>}
           {priority.length > 0 && <><h3 className="grp-title">优先处理 · 建议删减或自购（{priority.length}）</h3>{priority.map(renderCard)}</>}
-          {verify.length > 0 && <><h3 className="grp-title mt-2">安全 / 工况待核实（{verify.length}）</h3>{verify.map(renderCard)}</>}
+          {verify.length > 0 && <><h3 className="grp-title mt-2">需进一步核实（{verify.length}）</h3>{verify.map(renderCard)}</>}
           {normal.length > 0 && <details className="normal-fold" ref={keepFold}>
             <summary>
               <span>手册常规必做（{normal.length} 项）</span>

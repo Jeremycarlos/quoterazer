@@ -82,6 +82,19 @@ function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySam
     activeStrokes.forEach(stroke => paintStroke(context, stroke));
   }, [activeId, activeStrokes]);
 
+  function changeMode(next: Mode) {
+    if (pending.current || next === mode) return;
+    if (next === "single" && pages.length > 1) {
+      const keep = active ?? pages[0];
+      if (!window.confirm(`切换到单页拍单将仅保留第 ${keep.pageIndex + 1} 页，其他 ${pages.length - 1} 页及其涂抹将被移除。确认切换？`)) return;
+      setPages([{ ...keep, pageIndex: 0 }]);
+      setActiveId(keep.id);
+      setBrushes({ [keep.id]: brushes[keep.id] ?? [] });
+    }
+    setError("");
+    setMode(next);
+  }
+
   async function selectFiles(event: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
@@ -92,6 +105,7 @@ function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySam
     try {
       const added = await prepareUploadFiles(files, isSingle ? 0 : pages.length, isSingle ? 1 : MAX_UPLOAD_PAGES);
       if (!mounted.current || !added.length) return;
+      if (isSingle && activeStrokes.length && !window.confirm("重新拍摄将替换当前页并清除该页的隐私涂抹。确认替换？")) return;
       setPages(isSingle ? added : [...pages, ...added]);
       if (isSingle) setBrushes({});
       setActiveId(added[0].id);
@@ -108,6 +122,7 @@ function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySam
 
   function removePage() {
     if (!activeId) return;
+    setError("");
     const index = pages.findIndex(page => page.id === activeId);
     const remaining = pages.filter(page => page.id !== activeId).map((page, pageIndex) => ({ ...page, pageIndex }));
     setPages(remaining);
@@ -203,7 +218,7 @@ function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySam
   }
 
   return <>
-    {!isDocument && <Segments options={modes} value={mode} onChange={setMode} label="拍单方式" />}
+    {!isDocument && <Segments options={modes} value={mode} onChange={changeMode} label="拍单方式" />}
     {isDocument && <p className="mb-3 text-xs leading-relaxed text-[var(--ink-2)]">
       支持直接导入 4S 店发来的 PDF 预估单或电子长图，最多 3 页。可在本地涂抹隐私后再审计。
     </p>}
