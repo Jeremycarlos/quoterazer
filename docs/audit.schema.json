@@ -1,0 +1,1255 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "version": "1.0.0",
+  "$ref": "#/$defs/FinalAuditResult",
+  "x-semantic-invariants": {
+    "validator": "After structural validation, call semanticValidator(value, definition) from scripts/export_schema.mjs. The default definition is FinalAuditResult. Require a true result.",
+    "Box2D": "Every privacyBoxes[].box2d and lineItems[].box2d must have ymin < ymax and xmin < xmax.",
+    "SafetyText": "For safety matching, semanticValidator checks original and NFKC-normalized text, including OCR-spaced OBD-II codes. Explicit P, C, B or U codes with a digit from 0 to 3 and three hexadecimal digits require a guard in rawName. Preserve original values for display and exact Stage 1 correspondence.",
+    "DiagnosticNotes": "Match clauses separately across punctuation, newlines and contrast words such as 但 and 然而. Retain inability to operate normally, abnormal findings and comparisons with normal limits. P0Axx and P0Bxx affect high-voltage diagnostics. P0300–P0309 affect ignition items. Accessory motors do not imply EV drive faults. A wheel position alone does not establish tire damage. Engine braking alone does not indicate an engine or brake fault.",
+    "Stage1Output": "lineItems[].id must be unique across all pages. lineItems[index].seq must equal index + 1 in reading order without restarting on a new page.",
+    "AuditedItem": "Prices must satisfy 0 <= fairPriceMin <= fairPriceMax. defaultCheckedToCut must be true exactly for suggest_cut and negotiate_or_diy. A matchedStandardId in [brake_fluid, brake_pads], a rawName matching the safety pattern in AuditedItem.allOf (even without a standard ID), or an active safety guard requires safetyGuardTriggered = true, verdict = verify_evidence and defaultCheckedToCut = false.",
+    "FinalAuditResult": "stage1.isValidAutoQuote must be true. stage2.auditedItems and stage1.lineItems must correspond one-to-one by itemId = id, with identical seq, rawName and quotedPrice. Order is immaterial. If stage1.detectedMeta.hasFaultOrSafetyAlert is true, at least one item must be guarded. Regardless of that flag, every item matched by diagnosticNotesAffectItem(stage1.detectedMeta.diagnosticNotes, item) must be guarded. Guarded means safetyGuardTriggered = true, verdict = verify_evidence and defaultCheckedToCut = false.",
+    "AuditStreamEvent": "stage1 and complete require a valid quote. For short_circuit, stage1 is optional and its isValidAutoQuote must be false if present."
+  },
+  "$defs": {
+    "Stage1Output": {
+      "type": "object",
+      "properties": {
+        "isValidAutoQuote": {
+          "type": "boolean"
+        },
+        "rejectionReason": {
+          "type": "string"
+        },
+        "detectedMeta": {
+          "type": "object",
+          "properties": {
+            "hasFaultOrSafetyAlert": {
+              "type": "boolean"
+            },
+            "diagnosticNotes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "PII-free diagnostic warnings and measurements printed outside the charge rows."
+            },
+            "mileageKm": {
+              "type": "number"
+            },
+            "vehicleAgeYears": {
+              "type": "number"
+            },
+            "vehicleModelHint": {
+              "type": "string"
+            },
+            "dealerName": {
+              "type": "string"
+            },
+            "docNo": {
+              "type": "string"
+            },
+            "docDate": {
+              "type": "string"
+            },
+            "pageCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            },
+            "totalQuotedOnSheet": {
+              "type": "number"
+            }
+          },
+          "additionalProperties": false
+        },
+        "privacyBoxes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "plate",
+                  "vin",
+                  "phone",
+                  "name"
+                ]
+              },
+              "box2d": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                ],
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "description": "[ymin, xmin, ymax, xmax] with ymin < ymax and xmin < xmax"
+              },
+              "pageIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              }
+            },
+            "required": [
+              "type",
+              "box2d",
+              "pageIndex"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "lineItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "seq": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "One-based position in the full lineItems array across all pages. Enforced by semanticValidator."
+              },
+              "rawName": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "parts",
+                  "labor",
+                  "package",
+                  "other"
+                ]
+              },
+              "quotedPrice": {
+                "type": "number",
+                "minimum": 0
+              },
+              "ocrConfidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "box2d": {
+                "type": "array",
+                "prefixItems": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  },
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1000
+                  }
+                ],
+                "items": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1000
+                },
+                "maxItems": 4,
+                "minItems": 4,
+                "description": "[ymin, xmin, ymax, xmax] with ymin < ymax and xmin < xmax"
+              },
+              "boxConfidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "pageIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              }
+            },
+            "required": [
+              "id",
+              "seq",
+              "rawName",
+              "category",
+              "quotedPrice",
+              "ocrConfidence",
+              "box2d",
+              "boxConfidence",
+              "pageIndex"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "isValidAutoQuote",
+        "detectedMeta",
+        "privacyBoxes",
+        "lineItems"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "detectedMeta": {
+                "required": [
+                  "pageCount"
+                ],
+                "properties": {
+                  "pageCount": {
+                    "const": 1
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "privacyBoxes": {
+                "items": {
+                  "properties": {
+                    "pageIndex": {
+                      "maximum": 0
+                    }
+                  }
+                }
+              },
+              "lineItems": {
+                "items": {
+                  "properties": {
+                    "pageIndex": {
+                      "maximum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "detectedMeta": {
+                "required": [
+                  "pageCount"
+                ],
+                "properties": {
+                  "pageCount": {
+                    "const": 2
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "privacyBoxes": {
+                "items": {
+                  "properties": {
+                    "pageIndex": {
+                      "maximum": 1
+                    }
+                  }
+                }
+              },
+              "lineItems": {
+                "items": {
+                  "properties": {
+                    "pageIndex": {
+                      "maximum": 1
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "Stage2Output": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        },
+        "kbVersion": {
+          "type": "string"
+        },
+        "maintenanceStage": {
+          "type": "string",
+          "enum": [
+            "minor",
+            "major",
+            "ev_regular"
+          ]
+        },
+        "summary": {
+          "type": "object",
+          "properties": {
+            "totalQuoted": {
+              "type": "number"
+            },
+            "estimatedSavingsMin": {
+              "type": "number"
+            },
+            "estimatedSavingsMax": {
+              "type": "number"
+            },
+            "overallRiskLevel": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "totalQuoted",
+            "estimatedSavingsMin",
+            "estimatedSavingsMax",
+            "overallRiskLevel"
+          ],
+          "additionalProperties": false
+        },
+        "auditedItems": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AuditedItem"
+          }
+        },
+        "negotiationScripts": {
+          "type": "object",
+          "properties": {
+            "gentle": {
+              "type": "string"
+            },
+            "insider": {
+              "type": "string"
+            },
+            "firmLegal": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "gentle",
+            "insider",
+            "firmLegal"
+          ],
+          "additionalProperties": false
+        },
+        "rebuttalCards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "advisorClaim": {
+                "type": "string"
+              },
+              "userReply": {
+                "type": "string"
+              },
+              "legalOrTechBasis": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "advisorClaim",
+              "userReply",
+              "legalOrTechBasis"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "telemetry": {
+          "type": "object",
+          "properties": {
+            "stage1Model": {
+              "type": "string"
+            },
+            "stage2Model": {
+              "type": "string"
+            },
+            "stage1LatencyMs": {
+              "type": "number"
+            },
+            "stage2LatencyMs": {
+              "type": "number"
+            },
+            "inputTokens": {
+              "type": "number"
+            },
+            "outputTokens": {
+              "type": "number"
+            },
+            "estimatedCostRmb": {
+              "type": "number"
+            },
+            "kbHits": {
+              "type": "number"
+            },
+            "liveSearchCalls": {
+              "type": "number"
+            },
+            "guardrailChecks": {
+              "type": "object",
+              "properties": {
+                "piiScrubbed": {
+                  "type": "boolean"
+                },
+                "safetyCircuitPassed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "piiScrubbed",
+                "safetyCircuitPassed"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "stage1Model",
+            "stage2Model",
+            "stage1LatencyMs",
+            "stage2LatencyMs",
+            "inputTokens",
+            "outputTokens",
+            "estimatedCostRmb",
+            "kbHits",
+            "liveSearchCalls",
+            "guardrailChecks"
+          ],
+          "additionalProperties": false
+        },
+        "sumCheck": {
+          "type": "object",
+          "properties": {
+            "extractedTotal": {
+              "type": "number"
+            },
+            "printedTotal": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sumMismatch": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "extractedTotal",
+            "printedTotal",
+            "sumMismatch"
+          ],
+          "additionalProperties": false
+        },
+        "trace": {
+          "$ref": "#/$defs/AgentTrace"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "promptVersion",
+        "kbVersion",
+        "maintenanceStage",
+        "summary",
+        "auditedItems",
+        "negotiationScripts",
+        "rebuttalCards",
+        "telemetry",
+        "sumCheck",
+        "trace"
+      ],
+      "additionalProperties": false
+    },
+    "FinalAuditResult": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        },
+        "kbVersion": {
+          "type": "string"
+        },
+        "isSampleFallback": {
+          "default": false,
+          "type": "boolean"
+        },
+        "sampleKey": {
+          "type": "string",
+          "enum": [
+            "corolla",
+            "bmw",
+            "byd"
+          ]
+        },
+        "stage1": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/Stage1Output"
+            },
+            {
+              "properties": {
+                "isValidAutoQuote": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        },
+        "stage2": {
+          "$ref": "#/$defs/Stage2Output"
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "promptVersion",
+        "kbVersion",
+        "isSampleFallback",
+        "stage1",
+        "stage2"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "stage1": {
+            "properties": {
+              "detectedMeta": {
+                "required": [
+                  "hasFaultOrSafetyAlert"
+                ],
+                "properties": {
+                  "hasFaultOrSafetyAlert": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "stage2": {
+            "properties": {
+              "auditedItems": {
+                "contains": {
+                  "properties": {
+                    "safetyGuardTriggered": {
+                      "const": true
+                    },
+                    "verdict": {
+                      "const": "verify_evidence"
+                    },
+                    "defaultCheckedToCut": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "AgentTrace": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "type": "string"
+        },
+        "promptVersion": {
+          "type": "string"
+        },
+        "kbVersion": {
+          "type": "string"
+        },
+        "gitSha": {
+          "type": "string"
+        },
+        "stage1Model": {
+          "type": "string"
+        },
+        "stage2Model": {
+          "type": "string"
+        },
+        "piiScrubbed": {
+          "type": "boolean"
+        },
+        "stage2PromptContextRedacted": {
+          "type": "boolean"
+        },
+        "safetyCircuitPassed": {
+          "type": "boolean"
+        },
+        "liveSearchTriggered": {
+          "type": "boolean"
+        },
+        "liveSearchReason": {
+          "type": "string"
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string",
+                "enum": [
+                  "stage1_vision",
+                  "non_quote_short_circuit",
+                  "pii_scrub",
+                  "alias_match",
+                  "kb_lookup",
+                  "search_router",
+                  "live_search",
+                  "stage2_audit",
+                  "safety_guardrail",
+                  "confidence_calc",
+                  "sum_check"
+                ]
+              },
+              "timestampMs": {
+                "type": "number"
+              },
+              "durationMs": {
+                "type": "number"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "skipped",
+                  "triggered",
+                  "fallback",
+                  "error"
+                ]
+              },
+              "detail": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            },
+            "required": [
+              "step",
+              "timestampMs",
+              "status",
+              "detail"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "promptVersion",
+        "kbVersion",
+        "stage1Model",
+        "stage2Model",
+        "piiScrubbed",
+        "stage2PromptContextRedacted",
+        "safetyCircuitPassed",
+        "liveSearchTriggered",
+        "retries",
+        "events"
+      ],
+      "additionalProperties": false
+    },
+    "AuditStreamEvent": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "step"
+            },
+            "step": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "const": 1
+                },
+                {
+                  "type": "number",
+                  "const": 2
+                },
+                {
+                  "type": "number",
+                  "const": 3
+                }
+              ]
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "step",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stage1"
+            },
+            "stage1": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Stage1Output"
+                },
+                {
+                  "properties": {
+                    "isValidAutoQuote": {
+                      "const": true
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "stage1"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "short_circuit"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "stage1": {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/Stage1Output"
+                },
+                {
+                  "properties": {
+                    "isValidAutoQuote": {
+                      "const": false
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "complete"
+            },
+            "result": {
+              "$ref": "#/$defs/FinalAuditResult"
+            }
+          },
+          "required": [
+            "type",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "error"
+            },
+            "message": {
+              "type": "string"
+            },
+            "code": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "message"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "AuditedItem": {
+      "type": "object",
+      "properties": {
+        "itemId": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "number"
+        },
+        "rawName": {
+          "type": "string"
+        },
+        "quotedPrice": {
+          "type": "number"
+        },
+        "matchedStandardId": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "suggest_cut",
+            "negotiate_or_diy",
+            "verify_evidence",
+            "standard_keep"
+          ]
+        },
+        "defaultCheckedToCut": {
+          "type": "boolean"
+        },
+        "safetyGuardTriggered": {
+          "type": "boolean"
+        },
+        "isSafetyRelated": {
+          "type": "boolean"
+        },
+        "shortTag": {
+          "type": "string"
+        },
+        "plainReason": {
+          "type": "string"
+        },
+        "symptomReason": {
+          "type": "string"
+        },
+        "fairPriceMin": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fairPriceMax": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Must be at least fairPriceMin. The companion semanticValidator checks this comparison."
+        },
+        "evidenceSource": {
+          "type": "string",
+          "enum": [
+            "regulation_manual",
+            "benchmark_kb",
+            "live_search",
+            "llm_estimate"
+          ]
+        },
+        "confidence": {
+          "type": "string",
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "confidenceReason": {
+          "type": "string"
+        },
+        "citationNote": {
+          "type": "string"
+        },
+        "lawCodes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evWarrantyTip": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "itemId",
+        "seq",
+        "rawName",
+        "quotedPrice",
+        "verdict",
+        "defaultCheckedToCut",
+        "safetyGuardTriggered",
+        "isSafetyRelated",
+        "shortTag",
+        "plainReason",
+        "fairPriceMin",
+        "fairPriceMax",
+        "evidenceSource",
+        "confidence",
+        "confidenceReason",
+        "citationNote",
+        "lawCodes"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "anyOf": [
+              {
+                "properties": {
+                  "safetyGuardTriggered": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "rawName": {
+                    "pattern": "制\\s*动|防抱死|轮速|摩擦片|卡钳|驻车|手刹|[前后左右手脚]?刹(?:片|盘|蹄|鼓|泵|管|线)?|(?:^|[^A-Za-z])[Ee]\\s*[Pp]\\s*[Bb](?![A-Za-z])|[Bb]\\s*[Rr]\\s*[Aa]\\s*[Kk]\\s*[Ee]|(?:^|[^A-Za-z])[AaＡａ]\\s*[BbＢｂ]\\s*[SsＳｓ](?![A-Za-z])(?!\\s*(?:材\\s*[质料]|塑\\s*料|树\\s*脂))|(?:^|[^A-Za-z])[Ee]\\s*[Ss]\\s*[Pp](?![A-Za-z])(?!\\s*(?:[XxＸｘ]\\s*[0-9０-９]\\s*)?(?:(?:[0-9０-９]\\s*){1,2}[WwＷｗ]|(?:全\\s*合\\s*成\\s*)?机\\s*油|润\\s*滑\\s*油))|(?:^|[^A-Za-z0-9])[PpCcBbUu][0-3][0-9A-Fa-f]{3}(?![A-Za-z0-9])|(?:^|[^A-Za-z])[Oo]\\s*[Bb]\\s*[Dd](?![A-Za-z])[^,，。;；\\n]*?(?:报警|告警|警告|故障|异常|失效)|(?:报警|告警|警告|故障|异常|失效)[^,，。;；\\n]*?(?:^|[^A-Za-z])[Oo]\\s*[Bb]\\s*[Dd](?![A-Za-z])|转向(?!\\s*(?:灯泡?|开\\s*关|拨\\s*杆))|万向节|方向机|横拉杆|球头|羊角|方向盘[^,，。;；\\n]{0,6}(?:卡滞|沉重|失灵)|(?:^|[^A-Za-z])[Ee]\\s*[Pp]\\s*[Ss](?![A-Za-z])|[Ss]\\s*[Tt]\\s*[Ee]\\s*[Ee]\\s*[Rr]\\s*[Ii]\\s*[Nn]\\s*[Gg]|摆臂|控制臂|支臂|三角臂|稳定杆|平衡杆|悬架|悬挂|[减避][震振](?:器|总成|柱|筒)?|轮毂变形|轮毂开裂|轮轴承|轮毂轴承|[Ss][Uu][Ss][Pp][Ee][Nn][Ss][Ii][Oo][Nn]|[Cc][Oo][Nn][Tt][Rr][Oo][Ll]\\s*[Aa][Rr][Mm]|(?:安全|主|副|侧|膝部|头部|驾驶员|驾驶人|前排|后排)?气囊|[Aa][Ii][Rr]\\s*[Bb][Aa][Gg]|(?:^|[^A-Za-z])[Ss]\\s*[Rr]\\s*[Ss](?![A-Za-z])|高压绝缘|系统报警|高压报警|电池报警|绝缘异常|绝缘故障|爆胎|(?:(?:轮胎|胎侧|胎壁|胎面|胎肩|胎冠|胎圈|[前后左右车备]胎)|[前后左右]轮)[\\s\\S]*?(?:鼓包|裂纹|开裂|龟裂|破裂|裂痕|裂缝)|(?:鼓包|裂纹|开裂|龟裂|破裂|裂痕|裂缝)[\\s\\S]*?(?:(?:轮胎|胎侧|胎壁|胎面|胎肩|胎冠|胎圈|[前后左右车备]胎)|[前后左右]轮)|胎鼓包|故障码|故障代码|故障灯|故障报警|报警灯|(?:^|[^A-Za-z])[Dd]\\s*[Tt]\\s*[Cc](?![A-Za-z])"
+                  }
+                }
+              },
+              {
+                "required": [
+                  "matchedStandardId"
+                ],
+                "properties": {
+                  "matchedStandardId": {
+                    "enum": [
+                      "brake_fluid",
+                      "brake_pads"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "then": {
+            "properties": {
+              "safetyGuardTriggered": {
+                "const": true
+              },
+              "verdict": {
+                "const": "verify_evidence"
+              },
+              "defaultCheckedToCut": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "enum": [
+                  "suggest_cut",
+                  "negotiate_or_diy"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "defaultCheckedToCut": {
+                "const": true
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "defaultCheckedToCut": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "AuditRequest": {
+      "type": "object",
+      "properties": {
+        "images": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "dataUrl": {
+                "type": "string"
+              },
+              "width": {
+                "type": "number"
+              },
+              "height": {
+                "type": "number"
+              },
+              "pageIndex": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "userMasked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "dataUrl"
+            ]
+          },
+          "description": "Omit all pageIndex values to use array order, or provide a permutation of 0..length-1.",
+          "oneOf": [
+            {
+              "minItems": 1,
+              "maxItems": 1,
+              "oneOf": [
+                {
+                  "items": {
+                    "not": {
+                      "required": [
+                        "pageIndex"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 0
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "minItems": 2,
+              "maxItems": 2,
+              "oneOf": [
+                {
+                  "items": {
+                    "not": {
+                      "required": [
+                        "pageIndex"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 0
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 1
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "minItems": 3,
+              "maxItems": 3,
+              "oneOf": [
+                {
+                  "items": {
+                    "not": {
+                      "required": [
+                        "pageIndex"
+                      ]
+                    }
+                  }
+                },
+                {
+                  "allOf": [
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 0
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 1
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "contains": {
+                        "required": [
+                          "pageIndex"
+                        ],
+                        "properties": {
+                          "pageIndex": {
+                            "const": 2
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "vehicleContext": {
+          "type": "object",
+          "properties": {
+            "mileageKm": {
+              "type": "number",
+              "minimum": 0
+            },
+            "vehicleAgeYears": {
+              "type": "number",
+              "minimum": 0
+            },
+            "vehicleTier": {
+              "type": "string",
+              "enum": [
+                "mainstream_ice",
+                "luxury_bba",
+                "new_energy_ev"
+              ]
+            },
+            "vehicleModelHint": {
+              "type": "string"
+            },
+            "hasAbnormalSymptom": {
+              "default": false,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mileageKm",
+            "vehicleAgeYears",
+            "vehicleTier"
+          ]
+        },
+        "modelOverride": {
+          "type": "object",
+          "properties": {
+            "stage1Provider": {
+              "type": "string"
+            },
+            "stage1Model": {
+              "type": "string"
+            },
+            "stage2Provider": {
+              "type": "string"
+            },
+            "stage2Model": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "images",
+        "vehicleContext"
+      ]
+    }
+  }
+}

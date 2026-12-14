@@ -1,0 +1,964 @@
+{
+  "kbVersion": "2026.12-v1",
+  "notes": "人民币。采样日期为项目资料整理日，价格锚点来自 PRD 和原型。未列明的档位、店价和周期为 MVP 估算，须按车型及地区复核。周期取先到者，null 表示无统一周期。动力不适用的档位填全零，不参与比价。",
+  "vehicleTiers": {
+    "mainstream_ice": {
+      "minor": {
+        "fairMin": 400,
+        "fairMax": 800
+      },
+      "major": {
+        "fairMin": 1500,
+        "fairMax": 3000
+      }
+    },
+    "luxury_bba": {
+      "minor": {
+        "fairMin": 1000,
+        "fairMax": 1800
+      },
+      "major": {
+        "fairMin": 5000,
+        "fairMax": 8000
+      }
+    },
+    "new_energy_ev": {
+      "ev_regular": {
+        "fairMin": 200,
+        "fairMax": 500
+      },
+      "major": {
+        "fairMin": 800,
+        "fairMax": 1500
+      }
+    }
+  },
+  "cycleGuides": {
+    "mainstream": "<strong>普通合资/国产燃油（10–25万）</strong><br/>· <strong>小保养（每 5k–1万km 或 1年）</strong>：只需换机油 + 机滤，合理价 <strong>400–800 元</strong>。<br/>· <strong>大保养（4–6万km 或 3–4年）</strong>：增核空滤/空调滤（可自购）、刹车油（核对手册周期，用专业数字含水量检测仪复核，3% 仅作参考，以厂家标准为准）、火花塞（铱金 6万km+）。合理价 <strong>1,500–3,000 元</strong>。<br/>· <strong>高频必砍</strong>：发动机内部清洗、节气门雾化除碳、空调臭氧杀菌。",
+    "luxury": "<strong>豪华品牌 BBA 等（30万+）</strong><br/>· <strong>小保养（每 1万km 或 1年）</strong>：机油(6–7L) + 机滤，4S 合理价 <strong>1,000–1,800 元</strong>。<br/>· <strong>大保养（4–6万km 或 3–4年）</strong>：合理价 <strong>5,000–8,000 元</strong>。空滤/空调滤可自购曼牌/马勒省下 60%。<br/>· <strong>防坑重点</strong>：刹车油先核对手册周期，再用专业数字含水量检测仪复核。3% 仅作参考，以厂家标准为准。勿仅凭发黑提前换铱金火花塞。",
+    "ev": "<strong>新能源纯电车型</strong><br/>· <strong>常规保养（每 1–2万km 或 1年）</strong>：彻底无机油机滤，仅常规三电点检 + 空调滤芯，合理价 <strong>200–500 元</strong>。<br/>· <strong>大保养（4–6万km）</strong>：减速器齿轮油 + 制动液 + 冷却液核查，合理价 <strong>800–1,500 元</strong>。制动液核对手册周期，用专业数字含水量检测仪复核，3% 仅作参考，以厂家标准为准。<br/>· <strong>重要权衡</strong>：基础点检建议按时回店以保商业「三电终身质保」，但坚决拒绝高价三电调试费与底盘护甲。"
+  },
+  "quickBenchmarks": [
+    {
+      "name": "小保养（全合成机油+机滤+工时）",
+      "shop": "¥600–1,500",
+      "fair": "¥300–600",
+      "tag": "手册常规",
+      "verdict": "standard_keep",
+      "tip": "合资 4S 约 400–800 元、豪华 BBA 约 1,000–1,800 元属正常，出保后外店性价比高。"
+    },
+    {
+      "name": "空调滤芯（含更换工时）",
+      "shop": "¥150–400",
+      "fair": "¥25–50",
+      "tag": "可自购",
+      "verdict": "negotiate_or_diy",
+      "tip": "副驾手套箱徒手 3 分钟即可自换，4S 店工时+配件普遍溢价 4–8 倍。"
+    },
+    {
+      "name": "空气滤芯（含更换工时）",
+      "shop": "¥100–300",
+      "fair": "¥20–45",
+      "tag": "可自购",
+      "verdict": "negotiate_or_diy",
+      "tip": "机舱卡扣开盖即可自行替换，常规无需在 4S 付高额工时。"
+    },
+    {
+      "name": "发动机内部 / 进气道积碳清洗",
+      "shop": "¥500–1,500",
+      "fair": "¥0（免做）",
+      "tag": "建议删减",
+      "verdict": "suggest_cut",
+      "tip": "6 万公里内无怠速抖动或故障码无需清洗，强药水反有伤油封风险。"
+    },
+    {
+      "name": "空调蒸发箱臭氧杀菌除味",
+      "shop": "¥300–800",
+      "fair": "¥30（换滤芯）",
+      "tag": "建议删减",
+      "verdict": "suggest_cut",
+      "tip": "90% 异味仅需 30 元自换活性炭滤芯解决，店内杀菌喷雾治标不治本。"
+    },
+    {
+      "name": "制动液（刹车油）更换",
+      "shop": "¥400–800",
+      "fair": "¥200–450",
+      "tag": "需索证核实",
+      "verdict": "verify_evidence",
+      "tip": "核对保养手册周期，请技师用专业数字含水量检测仪复核。3% 仅为常见参考值，不能替代厂家更换标准。"
+    },
+    {
+      "name": "原厂铱金火花塞一套（4支）",
+      "shop": "¥900–1,600",
+      "fair": "¥350–680",
+      "tag": "需索证核实",
+      "verdict": "verify_evidence",
+      "tip": "铱金塞正常可用 6–10 万公里，微黑属正常，要求看旧件是否真烧蚀。"
+    },
+    {
+      "name": "新能源三电深度调试 / 底盘护甲",
+      "shop": "¥480–2,000",
+      "fair": "¥0（免做）",
+      "tag": "建议删减",
+      "verdict": "suggest_cut",
+      "tip": "基础点检已含常规读码，原厂已有防撞护板，警惕额外包覆影响电池散热。"
+    }
+  ],
+  "items": [
+    {
+      "standardId": "oil_filter_service",
+      "displayName": "机油机滤小保养",
+      "category": "package",
+      "aliases": [
+        "原厂 0W-20 全合成机油+机滤（含工时）",
+        "原厂 0W-30 机油+机滤+工时",
+        "机油机滤",
+        "全合成机油+机滤+工时",
+        "更换机油及机油滤清器",
+        "基础小保养套餐"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 10000,
+      "recommendedCycleYears": 1,
+      "isSafetyCritical": false,
+      "defaultVerdict": "standard_keep",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 400,
+          "fairMax": 600,
+          "shopTypicalMin": 600,
+          "shopTypicalMax": 900
+        },
+        "luxury_bba": {
+          "fairMin": 1000,
+          "fairMax": 1500,
+          "shopTypicalMin": 1000,
+          "shopTypicalMax": 1800
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "按手册核对油品认证、用量及工时。普通燃油车每 5000–10000 km 或半年至一年关注。",
+      "sourceAnchor": "原型 c1、b1、单项比价查 · 4S 套餐",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "engine_internal_flush",
+      "displayName": "发动机内部清洗",
+      "category": "package",
+      "aliases": [
+        "发动机内部深度清洗套餐",
+        "发动机内部深度清洗",
+        "发动机润滑系统深度清洁",
+        "油泥清洗",
+        "引擎内部冲洗"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 150,
+          "fairMax": 300,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 800
+        },
+        "luxury_bba": {
+          "fairMin": 250,
+          "fairMax": 500,
+          "shopTypicalMin": 600,
+          "shopTypicalMax": 1500
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "无异常时常规免做。价格为确需清洗时的参考，先核实故障码和实拍证据。",
+      "sourceAnchor": "原型 c2 · 症状索证价",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "throttle_clean",
+      "displayName": "节气门清洗",
+      "category": "labor",
+      "aliases": [
+        "节气门及进气道雾化除碳",
+        "节气门雾化清洗",
+        "节气门深度清洁",
+        "电子节气门除胶",
+        "节气门雾化除碳"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 80,
+          "fairMax": 150,
+          "shopTypicalMin": 200,
+          "shopTypicalMax": 500
+        },
+        "luxury_bba": {
+          "fairMin": 150,
+          "fairMax": 300,
+          "shopTypicalMin": 350,
+          "shopTypicalMax": 800
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "无异常时常规免做。怠速不稳时先索取检测记录和节气门照片。",
+      "sourceAnchor": "原型 c3 · 专修工时",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "catalytic_clean",
+      "displayName": "三元催化清洗",
+      "category": "parts",
+      "aliases": [
+        "三元催化免拆深度养护剂",
+        "三元催化养护",
+        "三元催化清洁剂",
+        "尾气净化还原套餐"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 180,
+          "shopTypicalMax": 400
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 260,
+          "shopTypicalMax": 600
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "无故障时不默认购买养护剂。排放报警需先查故障码。",
+      "sourceAnchor": "原型 c4 · 非必选养护剂",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "cabin_filter",
+      "displayName": "空调滤芯",
+      "category": "parts",
+      "aliases": [
+        "空调管路臭氧杀菌 + 空调滤芯",
+        "空调滤清器",
+        "空调滤芯（含更换工时）",
+        "空调格",
+        "活性炭空调滤",
+        "HEPA 座舱滤芯"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": 10000,
+      "recommendedCycleYears": 1,
+      "isSafetyCritical": false,
+      "defaultVerdict": "negotiate_or_diy",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 25,
+          "fairMax": 50,
+          "shopTypicalMin": 150,
+          "shopTypicalMax": 400
+        },
+        "luxury_bba": {
+          "fairMin": 70,
+          "fairMax": 140,
+          "shopTypicalMin": 250,
+          "shopTypicalMax": 550
+        },
+        "new_energy_ev": {
+          "fairMin": 25,
+          "fairMax": 50,
+          "shopTypicalMin": 120,
+          "shopTypicalMax": 350
+        }
+      },
+      "evidenceNote": "比较同规格滤芯自购价，套餐内臭氧杀菌需单列确认。",
+      "sourceAnchor": "原型 c5 · 电商及途虎参考价",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "brake_fluid",
+      "displayName": "制动液更换",
+      "category": "labor",
+      "aliases": [
+        "制动液（刹车油）更换含工时",
+        "刹车油",
+        "制动液",
+        "刹车油更换",
+        "制动系统油液置换",
+        "制动液循环更换"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": 40000,
+      "recommendedCycleYears": 2,
+      "isSafetyCritical": true,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 200,
+          "fairMax": 450,
+          "shopTypicalMin": 400,
+          "shopTypicalMax": 800
+        },
+        "luxury_bba": {
+          "fairMin": 260,
+          "fairMax": 480,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 900
+        },
+        "new_energy_ev": {
+          "fairMin": 200,
+          "fairMax": 450,
+          "shopTypicalMin": 400,
+          "shopTypicalMax": 800
+        }
+      },
+      "evidenceNote": "核对该车型保养手册的更换周期，请技师用专业数字含水量检测仪复核并出示读数。3% 仅为常见参考值，不能替代厂家更换标准。",
+      "sourceAnchor": "原型 b2、单项比价查 · 专修含工时",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "spark_plug",
+      "displayName": "铱金火花塞四支",
+      "category": "parts",
+      "aliases": [
+        "原厂铱金火花塞一套（4支）",
+        "火花塞",
+        "原厂铱金火花塞一套",
+        "点火塞全套",
+        "铂金火花塞",
+        "高性能点火升级套装"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 60000,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 350,
+          "fairMax": 680,
+          "shopTypicalMin": 900,
+          "shopTypicalMax": 1600
+        },
+        "luxury_bba": {
+          "fairMin": 400,
+          "fairMax": 680,
+          "shopTypicalMin": 900,
+          "shopTypicalMax": 1600
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "四支同规格比价，6–10 万 km 仅为部分型号参考，核对手册及电极烧蚀情况。",
+      "sourceAnchor": "原型 b3、单项比价查 · 博世/NGK 专修",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "dual_filter",
+      "displayName": "空气滤芯和空调滤芯套装",
+      "category": "package",
+      "aliases": [
+        "原厂空调滤 + 空气滤芯含工时",
+        "空气滤芯+空调滤芯",
+        "空滤空调滤双滤套餐",
+        "原厂双滤",
+        "双滤含工时"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 20000,
+      "recommendedCycleYears": 1,
+      "isSafetyCritical": false,
+      "defaultVerdict": "negotiate_or_diy",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 45,
+          "fairMax": 95,
+          "shopTypicalMin": 250,
+          "shopTypicalMax": 700
+        },
+        "luxury_bba": {
+          "fairMin": 140,
+          "fairMax": 240,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 900
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "两只滤芯按相同型号合并比价，避免另计单件或重复工时。",
+      "sourceAnchor": "原型 b4 · 曼牌/马勒同规格双滤",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "fuel_additive",
+      "displayName": "燃油添加剂与保护剂",
+      "category": "parts",
+      "aliases": [
+        "原厂快乐跑(2瓶)+润滑保护剂",
+        "快乐跑",
+        "原厂燃油添加剂",
+        "燃油宝",
+        "燃油系统保护剂",
+        "润滑保护剂",
+        "抗磨剂"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 40,
+          "fairMax": 90,
+          "shopTypicalMin": 180,
+          "shopTypicalMax": 380
+        },
+        "luxury_bba": {
+          "fairMin": 60,
+          "fairMax": 120,
+          "shopTypicalMin": 280,
+          "shopTypicalMax": 600
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "核对厂家要求，区分添加剂零售价与是否需要购买。",
+      "sourceAnchor": "原型 b5 · 电商同规格原液",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "ev_inspection",
+      "displayName": "三电常规点检",
+      "category": "labor",
+      "aliases": [
+        "新能源常规安全点检工时",
+        "三电常规检测",
+        "三电基础检查",
+        "纯电基础保养",
+        "常规三电点检"
+      ],
+      "applicablePowertrains": [
+        "ev"
+      ],
+      "recommendedCycleKm": 20000,
+      "recommendedCycleYears": 1,
+      "isSafetyCritical": false,
+      "defaultVerdict": "standard_keep",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "new_energy_ev": {
+          "fairMin": 120,
+          "fairMax": 240,
+          "shopTypicalMin": 150,
+          "shopTypicalMax": 350
+        }
+      },
+      "evidenceNote": "核对基础读码与点检清单，按手册及商业质保约定留存保养凭证。",
+      "sourceAnchor": "原型 e1 · 纯电基础点检",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "ev_deep_diagnostic",
+      "displayName": "三电深度诊断与调试",
+      "category": "labor",
+      "aliases": [
+        "三电高压深度诊断 + 车机调试",
+        "三电深度高压诊断工时费",
+        "软件高级调试费",
+        "三电深度检测费",
+        "三电高压深度诊断",
+        "三电深度调试"
+      ],
+      "applicablePowertrains": [
+        "ev"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 480,
+          "shopTypicalMax": 1000
+        }
+      },
+      "evidenceNote": "确认基础点检是否已含读码。高压系统报警立即转专业检测，要求出示故障记录。",
+      "sourceAnchor": "原型 e2 · 纯电附加工时",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "ac_deodorize",
+      "displayName": "空调蒸发箱清洗除味",
+      "category": "labor",
+      "aliases": [
+        "空调蒸发箱可视化深度除味",
+        "空调管路臭氧杀菌",
+        "空调蒸发箱深度除味",
+        "空调杀菌",
+        "空调臭氧杀菌",
+        "空调系统深度净化"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 25,
+          "fairMax": 50,
+          "shopTypicalMin": 300,
+          "shopTypicalMax": 800
+        },
+        "luxury_bba": {
+          "fairMin": 70,
+          "fairMax": 140,
+          "shopTypicalMin": 400,
+          "shopTypicalMax": 900
+        },
+        "new_energy_ev": {
+          "fairMin": 30,
+          "fairMax": 50,
+          "shopTypicalMin": 300,
+          "shopTypicalMax": 800
+        }
+      },
+      "evidenceNote": "无霉味可免做，参考价按替代滤芯计算。持续异味需查明原因。",
+      "sourceAnchor": "原型 e3、单项比价查 · 替代滤芯",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "coolant",
+      "displayName": "冷却液更换",
+      "category": "parts",
+      "aliases": [
+        "提前更换电池/电机专用冷却液",
+        "电机专用冷却液",
+        "电池冷却液",
+        "防冻液",
+        "发动机冷却液",
+        "冷却系统长效防冻液置换"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": 80000,
+      "recommendedCycleYears": 4,
+      "isSafetyCritical": false,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 120,
+          "fairMax": 260,
+          "shopTypicalMin": 240,
+          "shopTypicalMax": 500
+        },
+        "luxury_bba": {
+          "fairMin": 260,
+          "fairMax": 500,
+          "shopTypicalMin": 400,
+          "shopTypicalMax": 900
+        },
+        "new_energy_ev": {
+          "fairMin": 200,
+          "fairMax": 350,
+          "shopTypicalMin": 300,
+          "shopTypicalMax": 600
+        }
+      },
+      "evidenceNote": "按车型核对回路、专用液规格和手册周期。纯电车型周期差异较大，高压系统须专业处理。",
+      "sourceAnchor": "原型 e4、PRD 2.1 · 冷却液核查",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "engine_carbon_clean",
+      "displayName": "缸内与进气道除碳",
+      "category": "package",
+      "aliases": [
+        "发动机深度 SPA",
+        "引擎深度 SPA",
+        "缸内除碳",
+        "油路除碳",
+        "进气道积碳清洗",
+        "燃烧室积碳清洗",
+        "直喷引擎深度净化"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 1500
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 1500
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "无异常时常规免做。索取手册要求、故障码或内窥镜照片。",
+      "sourceAnchor": "PRD 4.2、原型单项比价查 · 发动机清洗",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "air_filter",
+      "displayName": "空气滤芯",
+      "category": "parts",
+      "aliases": [
+        "发动机空气滤清器",
+        "空气格",
+        "空气滤芯（含更换工时）",
+        "进气滤芯",
+        "空滤"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 20000,
+      "recommendedCycleYears": 1,
+      "isSafetyCritical": false,
+      "defaultVerdict": "negotiate_or_diy",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 20,
+          "fairMax": 45,
+          "shopTypicalMin": 100,
+          "shopTypicalMax": 300
+        },
+        "luxury_bba": {
+          "fairMin": 70,
+          "fairMax": 100,
+          "shopTypicalMin": 200,
+          "shopTypicalMax": 400
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "核对原件脏污和配件型号，自购价与店内含工时价分开比较。",
+      "sourceAnchor": "原型单项比价查 · 空气滤芯",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "transmission_fluid",
+      "displayName": "变速箱油",
+      "category": "parts",
+      "aliases": [
+        "变速器油",
+        "变速箱油置换",
+        "ATF 循环换油",
+        "自动变速箱深度养护"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 60000,
+      "recommendedCycleYears": 4,
+      "isSafetyCritical": false,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 450,
+          "fairMax": 950,
+          "shopTypicalMin": 800,
+          "shopTypicalMax": 1800
+        },
+        "luxury_bba": {
+          "fairMin": 1200,
+          "fairMax": 2400,
+          "shopTypicalMin": 2000,
+          "shopTypicalMax": 4000
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "先核对变速箱型号、换油方式、用量及手册要求。",
+      "sourceAnchor": "PRD 2.1 · 大保养窗口，价格估算",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "reducer_oil",
+      "displayName": "减速器齿轮油",
+      "category": "parts",
+      "aliases": [
+        "减速器油",
+        "减速箱油",
+        "电驱齿轮油",
+        "电机齿轮油",
+        "电驱减速箱深度换油"
+      ],
+      "applicablePowertrains": [
+        "ev"
+      ],
+      "recommendedCycleKm": 60000,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "new_energy_ev": {
+          "fairMin": 150,
+          "fairMax": 320,
+          "shopTypicalMin": 250,
+          "shopTypicalMax": 550
+        }
+      },
+      "evidenceNote": "核对减速器油规格和首次、后续保养的不同要求。",
+      "sourceAnchor": "原型纯电周期查 · 价格估算",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "brake_pads",
+      "displayName": "制动摩擦片更换",
+      "category": "parts",
+      "aliases": [
+        "刹车片",
+        "制动片",
+        "刹车皮",
+        "前刹车片更换",
+        "后轮摩擦片",
+        "制动衬片"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": true,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 200,
+          "fairMax": 450,
+          "shopTypicalMin": 400,
+          "shopTypicalMax": 900
+        },
+        "luxury_bba": {
+          "fairMin": 500,
+          "fairMax": 1100,
+          "shopTypicalMin": 900,
+          "shopTypicalMax": 2000
+        },
+        "new_energy_ev": {
+          "fairMin": 250,
+          "fairMax": 600,
+          "shopTypicalMin": 450,
+          "shopTypicalMax": 1100
+        }
+      },
+      "evidenceNote": "按一轴比价。要求提供各片剩余厚度、厂家极限及磨损照片，确认需换时及时处理。",
+      "sourceAnchor": "PRD 2.2 · 安全件，价格估算",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "battery_armor",
+      "displayName": "电池护甲与底盘装甲",
+      "category": "parts",
+      "aliases": [
+        "电池护甲",
+        "底盘护甲",
+        "底盘装甲",
+        "动力电池防撞护板",
+        "电池包全包防护套餐"
+      ],
+      "applicablePowertrains": [
+        "ev"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 480,
+          "shopTypicalMax": 2000
+        }
+      },
+      "evidenceNote": "区分选装防护与撞击后维修，核实原厂要求以及对散热和质保的影响。",
+      "sourceAnchor": "原型单项比价查 · 纯电护甲",
+      "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "fuel_filter",
+      "displayName": "汽油滤芯",
+      "category": "parts",
+      "aliases": [
+        "汽油滤清器",
+        "燃油滤芯",
+        "汽油格",
+        "燃油精滤器",
+        "油路精滤升级"
+      ],
+      "applicablePowertrains": [
+        "ice"
+      ],
+      "recommendedCycleKm": 60000,
+      "recommendedCycleYears": 4,
+      "isSafetyCritical": false,
+      "defaultVerdict": "verify_evidence",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 80,
+          "fairMax": 200,
+          "shopTypicalMin": 180,
+          "shopTypicalMax": 450
+        },
+        "luxury_bba": {
+          "fairMin": 250,
+          "fairMax": 600,
+          "shopTypicalMin": 450,
+          "shopTypicalMax": 1000
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 0,
+          "shopTypicalMax": 0
+        }
+      },
+      "evidenceNote": "先确认内置或外置结构、手册周期及是否需更换总成。",
+      "sourceAnchor": "PRD 2.1 · 三滤检查窗口，价格估算",
+      "sampledDate": "2026-12-13"
+    }
+  ]
+}
