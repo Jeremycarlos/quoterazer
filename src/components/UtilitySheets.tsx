@@ -105,13 +105,13 @@ const tones = [["gentle", "温和体面"], ["insider", "礼貌内行"], ["firmLe
 type Tone = typeof tones[number][0];
 
 function makeScript(summary: AuditReviewSummary, tone: Tone) {
-  if (!summary.checked.length) return "当前未勾选删减项，在清单勾选拟调整项目后，此处实时生成现场话术。";
   const describe = (items: AuditReviewSummary["items"]) => items.map(item =>
     `「${item.rawName}」（${formatMoney(item.price)}）`).join("、");
   const keep = describe(summary.kept.filter(item => item.verdict !== "verify_evidence")) || "经确认的基础项目";
   const cut = describe(summary.checked.filter(item => item.verdict !== "verify_evidence"));
   const verify = describe(summary.items.filter(item => item.verdict === "verify_evidence"));
   const evidence = verify ? `${verify}请先给我看手册要求和实测数据，核实后再决定是否施工。` : "";
+  if (!summary.checked.length && !verify) return "当前未勾选删减项，在清单勾选拟调整项目后，此处实时生成现场话术。";
   const adjustment = cut ? `${cut}这次先取消。` : "";
   const diy = summary.checked.some(item => item.verdict === "negotiate_or_diy")
     ? "勾选的自购耗材我会核对规格后另购。" : "";

@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
 import type { PreparedPage } from "@/lib/image-prep";
-import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
+import { normalizeSafetyText, type AuditedItem, type FinalAuditResult, type Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
 import type { QuoteRazorTheme } from "./PhoneFrameShell";
 import { SpatialReceiptCanvas, verdictPresentation } from "./SpatialReceiptCanvas";
@@ -36,6 +36,7 @@ export interface DraggableAuditDrawerProps {
   pages?: readonly PreparedPage[];
   vehicleContext?: VehicleContext;
   auditId?: string;
+  suspectItemId?: string;
   review?: AuditReviewState;
   onReviewChange?: (review: AuditReviewState, summary: AuditReviewSummary) => void;
   onHeightChange?: (px: number) => void;
@@ -61,9 +62,16 @@ export function netSavingsText({ netSavingsMin, netSavingsMax }: AuditReviewSumm
     : `${formatMoney(netSavingsMin)}–${formatMoney(netSavingsMax).slice(1)}`;
 }
 
+const symptomSensitiveIds = new Set([
+  "ev_deep_diagnostic", "spark_plug", "throttle_clean", "engine_carbon_clean",
+  "engine_internal_flush", "coolant", "transmission_fluid",
+]);
+const symptomSensitiveName = /火花塞|节气门|发动机|引擎|冷却液|变速箱|轮胎|三电|电池|悬架|转向|正时|链条|皮带|异响|漏油|漏液|抖动|故障|失火|亮灯/;
+
 function rerouted(item: AuditedItem, symptomActive: boolean) {
-  return symptomActive && item.isSafetyRelated &&
-    (item.verdict === "suggest_cut" || item.verdict === "negotiate_or_diy");
+  if (!symptomActive || (item.verdict !== "suggest_cut" && item.verdict !== "negotiate_or_diy")) return false;
+  return item.isSafetyRelated || item.safetyGuardTriggered || !item.matchedStandardId ||
+    symptomSensitiveIds.has(item.matchedStandardId) || symptomSensitiveName.test(normalizeSafetyText(item.rawName));
 }
 
 export function computeAuditSummary(result: FinalAuditResult, review: AuditReviewState = emptyReview): AuditReviewSummary {
@@ -135,11 +143,19 @@ function PriceEditor({ item, flagged, onCommit }: { item: ReviewItem; flagged: b
     }} />;
 }
 
-function AuditCard({ item, spotlight, flagged, onFocusItem, onCheck, onEdit }: {
-  item: ReviewItem; spotlight: boolean; flagged: boolean; onFocusItem: () => void;
+function priceAdvisory(item: ReviewItem, ocrConfidence?: number) {
+  if (item.confidence !== "low") return null;
+  if (ocrConfidence !== undefined && ocrConfidence < 0.65) return "原图识别置信度偏低，请先核实金额";
+  if (!item.matchedStandardId) return "暂无精准公开行情，仅作估算";
+  return "行情置信度偏低，仅作估算";
+}
+
+function AuditCard({ item, spotlight, flagged, ocrConfidence, onFocusItem, onCheck, onEdit }: {
+  item: ReviewItem; spotlight: boolean; flagged: boolean; ocrConfidence?: number; onFocusItem: () => void;
   onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
 }) {
   const checking = item.verdict === "verify_evidence";
+  const advisory = priceAdvisory(item, ocrConfidence);
   return <article data-cid={item.itemId} className={`acard ${spotlight ? "spotlight" : ""}`}
     onClick={event => {
       if (!(event.target as Element).closest("input, button, summary, .ac-more-body")) onFocusItem();
@@ -154,9 +170,9 @@ function AuditCard({ item, spotlight, flagged, onFocusItem, onCheck, onEdit }: {
         </div>
         <div className="ac-sub">
           <VerdictBadge verdict={item.verdict} />
-          <span className="ac-fair tabular">
-            {item.fairPriceMax > 0 ? `参考 ${formatMoney(item.fairPriceMin)}–${formatMoney(item.fairPriceMax).slice(1)}`
-              : checking ? "核实后询价" : "常规免做 ¥0"}
+          <span className="ac-fair tabular text-right">
+            {advisory ?? (item.fairPriceMax > 0 ? `参考 ${formatMoney(item.fairPriceMin)}–${formatMoney(item.fairPriceMax).slice(1)}`
+              : checking ? "核实后询价" : "常规免做 ¥0")}
           </span>
         </div>
         <p className="ac-brief">{item.plainReason}</p>
@@ -191,7 +207,7 @@ export function DraggableAuditDrawer(props: DraggableAuditDrawerProps) {
 }
 
 function AuditReport({
-  result, pages, vehicleContext, review: controlledReview, onReviewChange, onHeightChange, initialDetent = "half",
+  result, pages, vehicleContext, suspectItemId, review: controlledReview, onReviewChange, onHeightChange, initialDetent = "half",
   maskPii: controlledMask, onMaskPiiChange, fallbackMode: controlledFallback, onFallbackModeChange,
   theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onToast,
 }: DraggableAuditDrawerProps) {
@@ -214,6 +230,12 @@ function AuditReport({
   const mask = controlledMask ?? localMask;
   const fallback = controlledFallback ?? localFallback;
   const summary = computeAuditSummary(result, review);
+  const lineItems = result.stage1.lineItems;
+  const ocrById = new Map(lineItems.map(line => [line.id, line.ocrConfidence]));
+  const suspectLine = summary.sumMismatch
+    ? lineItems.find(line => line.id === suspectItemId) ??
+      lineItems.filter(line => line.ocrConfidence < 0.75).sort((a, b) => a.ocrConfidence - b.ocrConfidence)[0]
+    : undefined;
   const priority = summary.items.filter(item => item.verdict === "suggest_cut" || item.verdict === "negotiate_or_diy");
   const verify = summary.items.filter(item => item.verdict === "verify_evidence");
   const normal = summary.items.filter(item => item.verdict === "standard_keep");
@@ -336,7 +358,7 @@ function AuditReport({
 
   function renderCard(item: ReviewItem) {
     return <AuditCard key={item.itemId} item={item} spotlight={spotlight?.id === item.itemId}
-      flagged={item.price !== item.quotedPrice || (summary.sumMismatch && item.seq === 2)}
+      flagged={suspectLine?.id === item.itemId} ocrConfidence={ocrById.get(item.itemId)}
       onFocusItem={() => changeSpotlight(item.itemId, "card")}
       onCheck={checked => updateReview({ ...review, checked: { ...review.checked, [item.itemId]: checked } })}
       onEdit={price => {
@@ -398,7 +420,9 @@ function AuditReport({
         </div>
         <div className="drawer-scroll" ref={drawerScroll} inert={detent === "peek" && height <= 48}>
           {summary.sumMismatch && summary.printedTotal !== null && <div className="sum-alert visible" role="status">
-            <span>合计自检：明细相加 {formatMoney(summary.extractedTotal)} 与底栏 {formatMoney(summary.printedTotal)} 不符，点击金额可原地校准。</span>
+            <span>合计自检：明细相加 {formatMoney(summary.extractedTotal)} 与底栏 {formatMoney(summary.printedTotal)} 不符。
+              {suspectLine ? `请先核对第 ${suspectLine.seq} 项，点击报价金额即可校准。` : "请核对下方明细，点击任意报价金额即可校准。"}
+            </span>
             {Object.keys(review.editedPrices).length > 0 && <button type="button" className="icon-pill-btn" onClick={() => {
               updateReview({ ...review, editedPrices: {} });
               onToast?.("已恢复识别金额");

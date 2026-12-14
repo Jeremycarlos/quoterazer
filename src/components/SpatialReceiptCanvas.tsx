@@ -136,7 +136,11 @@ export function SpatialReceiptCanvas({
     style={{ bottom: drawerHeight }} tabIndex={0} role="region" aria-label="原始报价单"
     onPointerDown={startPan} onPointerMove={movePan} onPointerUp={endPan} onPointerCancel={endPan}
     onPointerLeave={event => { if (event.pointerType === "mouse" && !drag.current?.moved) endPan(event); }}
-    onLostPointerCapture={endPan} onClickCapture={event => {
+    onLostPointerCapture={event => {
+      // Touch capture transfers from the pressed row to the viewport once panning starts.
+      if (event.target !== event.currentTarget) return;
+      endPan(event);
+    }} onClickCapture={event => {
       if (suppressClick.current && event.detail > 0) {
         event.preventDefault();
         event.stopPropagation();
