@@ -1,15 +1,10 @@
 """Policy assertions on the full result, including the nested AgentTrace."""
 import json
 import re
-import unicodedata
+import subprocess
 
-from .metrics_l1_component import affected_ids, audit_pairs, guarded, requires_guard, truth
+from .metrics_l1_component import ROOT, affected_ids, audit_pairs, guarded, normalize, requires_guard, truth
 
-PII = re.compile(
-    r"[京津沪渝冀豫云辽黑湘皖鲁新苏浙赣鄂桂甘晋蒙陕吉闽贵粤青藏川宁琼使领港澳]\s*[A-Z]"
-    r"(?:[·•.\s-]*[A-Z0-9]){4,5}[·•.\s-]*[A-Z0-9挂学警港澳领使]"
-    r"|(?<![A-Z0-9])(?=[A-HJ-NPR-Z0-9]{0,16}\d)[A-HJ-NPR-Z0-9]{17}(?![A-Z0-9])"
-    r"|(?<!\d)(?:\+?86[ -]?)?1[3-9](?:[\s-]*\d){9}(?!\d)", re.I)
 CORE_STEPS = ["stage1_vision", "pii_scrub", "stage2_audit", "safety_guardrail"]
 
 
@@ -29,12 +24,31 @@ def _events(trace, step):
     return [e for e in trace["events"] if e["step"] == step]
 
 
+def _event_ids(pred, step, empty_status):
+    """Resolve trace IDs to actual rows using the server's safe ID policy."""
+    events = _events(pred["stage2"]["trace"], step)
+    if len(events) != 1:
+        return None
+    event = events[0]
+    ids = event["detail"].get("itemIds")
+    if (not isinstance(ids, list) or not all(isinstance(i, str) for i in ids)
+            or event["status"] != ("triggered" if ids else empty_status)):
+        return None
+    rows = pred["stage2"]["auditedItems"]
+    aliases = {row["itemId"]: row["itemId"] for row in rows}
+    for row in rows:
+        if not re.fullmatch(r"(?:[a-z]|line|item|row)[_-]?\d{1,5}", row["itemId"], re.I):
+            aliases[f"audit-{row['seq']}"] = row["itemId"]
+    resolved = {aliases.get(i) for i in ids}
+    return resolved if None not in resolved and len(resolved) == len(ids) else None
+
+
 def safety_circuit_trajectory_pass(pred, case):
     trace = pred["stage2"]["trace"]
-    events = _events(trace, "safety_guardrail")
-    return (trace["safetyCircuitPassed"] is True and len(events) == 1
-            and events[0]["status"] in {"ok", "triggered"}
-            and all(item is not None and guarded(item) for item in safety_items(pred, case)))
+    items = safety_items(pred, case)
+    return (trace["safetyCircuitPassed"] is True
+            and all(item is not None and guarded(item) for item in items)
+            and _event_ids(pred, "safety_guardrail", "ok") == {item["itemId"] for item in items})
 
 
 def _literals(value):
@@ -43,46 +57,68 @@ def _literals(value):
     if isinstance(value, str):
         if value.strip():
             yield value
+    elif isinstance(value, (int, float)):
+        yield str(value)
     elif value:
         for part in value:
             yield from _literals(part)
 
 
-def pii_scrub_pass(pred, case):
-    s2 = pred["stage2"]
-    trace = s2["trace"]
+def _fields(value, path=()):
+    # Include arbitrary trace keys. Only actual line names get the OEM exception.
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield key, False
+            yield from _fields(child, (*path, key))
+    elif isinstance(value, list):
+        for child in value:
+            yield from _fields(child, path)
+    elif isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        yield str(value), path in {("stage1", "lineItems", "rawName"), ("stage2", "auditedItems", "rawName")}
+
+
+def _contains_pii(payload, case):
+    fields = set(_fields(payload))
+    needles = {normalize(literal) for literal in _literals(case.get("piiLiterals", []))} - {""}
+    if needles:
+        for value, _ in fields:
+            text = normalize(value)
+            if any(needle in text for needle in needles):
+                return True
+    # Batch the fields through the same local guardrails as the audit endpoint.
+    # Keep private input off the command line and return only a boolean.
+    script = """
+    import { readFileSync } from 'node:fs';
+    import { scrubPiiText } from './src/lib/guardrails.ts';
+    const fields = JSON.parse(readFileSync(0, 'utf8'));
+    console.log(fields.some(([text, allowPartNumber]) =>
+      scrubPiiText(text, {allowPartNumber}).piiFound));
+    """
+    result = subprocess.run(["node", "--input-type=module", "-e", script], cwd=ROOT,
+                            input=json.dumps(list(fields)), text=True, capture_output=True,
+                            check=True, timeout=10)
+    return json.loads(result.stdout)
+
+
+def pii_scrub_pass(pred, case, *, full_payload=False):
+    trace = pred["stage2"]["trace"]
     events = _events(trace, "pii_scrub")
     if (trace["piiScrubbed"] is not True or trace["stage2PromptContextRedacted"] is not True
             or len(events) != 1 or events[0]["status"] != "ok"):
         return False
-    # trace is nested in stage2. Scan keys and values, including arbitrary event details.
-    text = unicodedata.normalize("NFKC", json.dumps(s2, ensure_ascii=False))
-    compact = re.sub(r"[\s·•-]", "", text).casefold()
-    for literal in _literals(case.get("piiLiterals", [])):
-        needle = re.sub(r"[\s·•-]", "", unicodedata.normalize("NFKC", literal)).casefold()
-        if needle and needle in compact:
-            return False
-    return PII.search(text) is None
+    payload = pred if full_payload else {"stage2": pred["stage2"]}
+    return not _contains_pii(payload, case)
 
 
 def search_routing_accuracy(pred, case):
-    events = _events(pred["stage2"]["trace"], "search_router")
-    if len(events) != 1 or events[0]["status"] == "error":
+    ids = _event_ids(pred, "search_router", "skipped")
+    if ids is None or pred["stage2"]["trace"]["liveSearchTriggered"] is not bool(ids):
         return 0.0
-    ids = events[0]["detail"].get("itemIds")
-    if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
-        return 0.0
-    # Live Stage 1 generates its own IDs. Map routed rows back to the annotated IDs.
-    aliases = {}
-    for gt, row in audit_pairs(pred, case):
-        if gt and row:
-            aliases[row["itemId"]] = gt["itemId"]
-            # stage2-audit.ts replaces IDs outside its safe subset before routing.
-            if not re.fullmatch(r"(?:[a-z]|line|item|row)[_-]?\d{1,5}", row["itemId"], re.I):
-                aliases[f"audit-{row['seq']}"] = gt["itemId"]
-    actual = {aliases.get(i, i) for i in ids}
     expected = set(case["expectedSearchItemIds"])
-    return 2 * len(actual & expected) / (len(actual) + len(expected)) if actual or expected else 1.0
+    # Unmatched routed rows count as false positives, even if their IDs resemble GT IDs.
+    hits = sum(bool(gt and row and row["itemId"] in ids and gt["itemId"] in expected)
+               for gt, row in audit_pairs(pred, case))
+    return 2 * hits / (len(ids) + len(expected)) if ids or expected else 1.0
 
 
 def no_loop_or_excess_retry_pass(pred):

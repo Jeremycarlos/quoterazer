@@ -3,6 +3,7 @@ import json
 import re
 import subprocess
 import unicodedata
+from collections import defaultdict
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -119,27 +120,86 @@ def iou(a, b):
     return overlap / union if union else 0.0
 
 
+def _price_matches(a, b):
+    return abs(Decimal(str(a["quotedPrice"])) - Decimal(str(b["quotedPrice"]))) <= Decimal(".01")
+
+
+def _assignment(costs):
+    """Rectangular Hungarian algorithm. Match every row on the smaller side."""
+    n, m = len(costs), len(costs[0])
+    if n > m:
+        return [(j, i) for i, j in _assignment(list(zip(*costs)))]
+
+    # Column zero starts each augmenting path. Potentials keep reduced costs nonnegative.
+    u, v = [0] * (n + 1), [0] * (m + 1)
+    owner, previous = [0] * (m + 1), [0] * (m + 1)
+    for row in range(1, n + 1):
+        owner[0] = row
+        col = 0
+        slack = [float("inf")] * (m + 1)
+        used = set()
+        while owner[col]:
+            used.add(col)
+            i = owner[col]
+            for j in range(1, m + 1):
+                if j not in used:
+                    reduced = costs[i - 1][j - 1] - u[i] - v[j]
+                    if reduced < slack[j]:
+                        slack[j], previous[j] = reduced, col
+            delta, col = min((slack[j], j) for j in range(1, m + 1) if j not in used)
+            for j in range(m + 1):
+                if j in used:
+                    u[owner[j]] += delta
+                    v[j] -= delta
+                else:
+                    slack[j] -= delta
+        while col:
+            owner[col] = owner[previous[col]]
+            col = previous[col]
+    return [(owner[j] - 1, j - 1) for j in range(1, m + 1) if owner[j]]
+
+
 def align(expected, actual, id_key):
-    """Reserve exact name matches before falling back to stable IDs or reading order."""
-    remaining = list(actual)
+    """Match equal names globally, then fall back to unique IDs and reading order."""
+    def groups(rows, indices, key):
+        result = defaultdict(list)
+        for i in sorted(indices, key=lambda i: (rows[i]["seq"], rows[i][id_key])):
+            value = rows[i][key]
+            result[normalize(value) if key == "rawName" else value].append(i)
+        return result
+
+    # In this base, one additional price match outweighs every lower-priority
+    # difference in the group combined. Page, ID and sequence break ties in turn.
+    base = min(len(expected), len(actual)) + 1
+
+    def cost(a, b):
+        return ((not _price_matches(a, b)) * base**3
+                + (a.get("pageIndex") != b.get("pageIndex")) * base**2
+                + (a[id_key] != b[id_key]) * base + (a["seq"] != b["seq"]))
+
     matches = {}
+    remaining = set(range(len(actual)))
     for key in ("rawName", id_key, "seq"):
-        for n, row in enumerate(expected):
-            if n in matches:
-                continue
-            candidates = [r for r in remaining if (
-                normalize(r[key]) == normalize(row[key]) if key == "rawName" else r[key] == row[key])]
-            if candidates:
-                best = max(candidates, key=lambda r: (
-                    r.get("pageIndex") == row.get("pageIndex"), r[id_key] == row[id_key],
-                    r["quotedPrice"] == row["quotedPrice"], r["seq"] == row["seq"]))
-                matches[n] = best
-                remaining.remove(best)
-    return [(row, matches.get(n)) for n, row in enumerate(expected)] + [(None, r) for r in remaining]
+        left = groups(expected, set(range(len(expected))) - matches.keys(), key)
+        right = groups(actual, remaining, key)
+        for value in left.keys() & right.keys():
+            a, b = left[value], right[value]
+            pairs = [(0, 0)] if len(a) == len(b) == 1 else _assignment(
+                [[cost(expected[i], actual[j]) for j in b] for i in a])
+            for i, j in pairs:
+                matches[a[i]] = actual[b[j]]
+                remaining.remove(b[j])
+    return ([(row, matches.get(n)) for n, row in enumerate(expected)]
+            + [(None, actual[j]) for j in sorted(remaining)])
 
 
 def audit_pairs(pred, case):
-    return align(truth(case)["stage2"]["auditedItems"], pred["stage2"]["auditedItems"], "itemId")
+    def with_pages(audit):
+        # Stage 2 carries the line ID but omits the page that disambiguates duplicates.
+        pages = {row["id"]: row["pageIndex"] for row in audit["stage1"]["lineItems"]}
+        return [dict(item, pageIndex=pages.get(item["itemId"])) for item in audit["stage2"]["auditedItems"]]
+
+    return align(with_pages(truth(case)), with_pages(pred), "itemId")
 
 
 def _rate(pairs, check):
@@ -152,8 +212,7 @@ def _lines(pred, case):
 
 def item_price_exact_match_rate(pred, case):
     def exact(a, b):
-        error = abs(Decimal(str(a["quotedPrice"])) - Decimal(str(b["quotedPrice"])))
-        return normalize(a["rawName"]) == normalize(b["rawName"]) and error <= Decimal(".01")
+        return normalize(a["rawName"]) == normalize(b["rawName"]) and _price_matches(a, b)
     return _rate(_lines(pred, case), exact)
 
 

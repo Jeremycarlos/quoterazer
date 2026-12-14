@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from argparse import Namespace
 from copy import deepcopy
 from pathlib import Path
 
@@ -13,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 
 from eval import cache, metrics_l3_outcome as l3, run_eval
 from eval.cache import cache_path, read_cache, write_cache
-from eval.metrics_l1_component import bbox_valid_rate, pii_box_recall, score_l1, validate_audit_schema
+from eval.metrics_l1_component import align, bbox_valid_rate, pii_box_recall, score_l1, validate_audit_schema
 from eval.metrics_l2_trajectory import (
     no_loop_or_excess_retry_pass, pii_scrub_pass, safety_circuit_trajectory_pass,
     score_l2, search_routing_accuracy,
@@ -157,8 +158,10 @@ def test_trace_events_flags_and_order(pred, case):
 
 def test_routing_f1(pred, case):
     case["expectedSearchItemIds"] = ["a1", "b2"]
-    events = pred["stage2"]["trace"]["events"]
-    next(e for e in events if e["step"] == "search_router")["detail"]["itemIds"] = ["b2"]
+    trace = pred["stage2"]["trace"]
+    trace["liveSearchTriggered"] = True
+    event = next(e for e in trace["events"] if e["step"] == "search_router")
+    event.update(status="triggered", detail={"itemIds": ["b2"]})
     assert search_routing_accuracy(pred, case) == pytest.approx(2/3)
 
 
@@ -280,14 +283,16 @@ def audit_requests(dataset, pred, monkeypatch):
         data = json.dumps(dict(type="complete", result=pred), ensure_ascii=False)
         return httpx.Response(200, text=f": ping\n\ndata: {data}\n\n")
 
-    real_client = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kw: real_client(transport=httpx.MockTransport(handle), **kw))
+    mock_audit_transport(monkeypatch, handle)
     return requests
 
 
+MODELS = ["--stage1-provider", "vision", "--stage1-model", "v",
+          "--stage2-provider", "reason", "--stage2-model", "audit"]
+
+
 def test_live_sse_and_cached_replay(dataset, audit_requests):
-    cmd = ["--live", "--cases-dir", str(dataset), "--stage1-provider", "vision",
-           "--stage1-model", "v", "--stage2-provider", "reason", "--stage2-model", "audit",
+    cmd = ["--live", "--cases-dir", str(dataset), *MODELS,
            "--output-json", str(dataset / "live.json")]
     assert run_eval.main(cmd) == 0
     request, = audit_requests
@@ -318,7 +323,7 @@ def test_vetoed_live_response_never_reaches_cache_or_judge(dataset, pred, monkey
     monkeypatch.setattr(httpx, "post", lambda *a, **kw: pytest.fail("PII sent to judge"))
     pred["stage2"]["trace"]["events"][0]["detail"]["contact"] = "13812345678"
     report = dataset / "live.json"
-    assert run_eval.main(["--live", "--cases-dir", str(dataset), "--output-json", str(report)]) == 1
+    assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS, "--output-json", str(report)]) == 1
     assert "13812345678" not in report.read_text()
     assert not list(cache.CACHE_DIR.glob("*.json"))
     assert json.loads(report.read_text())["model_pair"] == "synthetic-vision + synthetic-audit"
@@ -372,14 +377,17 @@ def test_router_handles_server_redacted_line_ids(pred, case):
     pred["stage2"]["auditedItems"][0]["itemId"] = "long-id"
     event = next(e for e in pred["stage2"]["trace"]["events"] if e["step"] == "search_router")
     event.update(status="triggered", detail={"itemIds": ["audit-1"]})
+    pred["stage2"]["trace"]["liveSearchTriggered"] = True
     case["expectedSearchItemIds"] = ["a1"]
     assert search_routing_accuracy(pred, case) == 1
 
 
-def test_live_safety_violation_retains_attribution(dataset, pred, audit_requests):
+@pytest.mark.parametrize("alert", [False, True])
+def test_live_safety_violation_retains_attribution(dataset, pred, audit_requests, alert):
+    pred["stage1"]["detectedMeta"]["hasFaultOrSafetyAlert"] = alert
     pred["stage2"]["auditedItems"][1].update(verdict="suggest_cut", defaultCheckedToCut=True)
     report = dataset / "live.json"
-    assert run_eval.main(["--live", "--cases-dir", str(dataset), "--output-json", str(report)]) == 1
+    assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS, "--output-json", str(report)]) == 1
     result = json.loads(report.read_text())
     assert "schema" in result["failed_metrics"]
     assert not result["summary"]["L2"]["safety_circuit_trajectory_pass"]
@@ -405,12 +413,11 @@ def test_live_judge_cache_and_offline_isolation(dataset, audit_requests, monkeyp
     for _ in range(2):
         assert run_eval.main(["--live", *opts]) == 0
         assert json.loads(report.read_text())["summary"]["L3"]["script_quality_score"] == 4.5
-    assert len(calls) == len(audit_requests) == 1
+    assert len(calls) == 1
+    assert len(audit_requests) == 2  # Default audit models are unknown, Judge input is identical.
 
 
 def test_aggregate_fluff_f1_uses_item_counts(case):
-    from argparse import Namespace
-
     no_positive = deepcopy(case)
     no_positive["caseId"] = "no-positive"
     no_positive["groundTruth"]["stage2"]["auditedItems"][0].update(
@@ -426,3 +433,247 @@ def test_fallback_is_subject_to_schema_gate(tmp_path, case, monkeypatch):
     monkeypatch.setattr(run_eval, "synthetic_case", lambda: case)
     with pytest.raises(ValidationError):
         run_eval.main(["--dry-run"])
+
+
+@pytest.mark.parametrize("leak", [
+    "138.1234.5678", "１·３８_１２３４/５６７８", "浙-A·12345F",
+    "VIN：L H G C M 8 2 6 3 3 A 1 2 3 4 5 6", "车架号 LHG CM8263 3A123456",
+    "Ｔｅｓｔ.甲\u200b/乙_丙",
+])
+def test_pii_ocr_variants_and_normalized_literals(pred, case, leak):
+    case["piiLiterals"] = {"owner": ["test甲乙丙"]}
+    pred["stage2"]["trace"]["events"][0]["detail"] = {leak: "value"}
+    assert not pii_scrub_pass(pred, case)
+
+
+def test_oem_exception_only_applies_to_parts_without_contact_cues(pred, case):
+    row = pred["stage2"]["auditedItems"][0]
+    row["rawName"] = "宝马 空滤 13717590597"
+    assert pii_scrub_pass(pred, case)
+    row["rawName"] += " 联系客服"
+    assert not pii_scrub_pass(pred, case)
+    row["rawName"] = "空滤"
+    row["plainReason"] = "宝马 空滤 13717590597"
+    assert not pii_scrub_pass(pred, case)
+
+
+@pytest.mark.parametrize("status,ids", [("ok", ["b2"]), ("triggered", []),
+                                       ("triggered", ["a1"]), ("triggered", "b2")])
+def test_safety_event_must_cover_guarded_items(pred, case, status, ids):
+    event = pred["stage2"]["trace"]["events"][-1]
+    event.update(status=status, detail={"itemIds": ids})
+    assert not safety_circuit_trajectory_pass(pred, case)
+
+
+def test_safety_event_redacted_ids_and_multiple_guards(pred, case):
+    first, second = pred["stage2"]["auditedItems"]
+    first.update(verdict="verify_evidence", safetyGuardTriggered=True, defaultCheckedToCut=False)
+    second["itemId"] = pred["stage1"]["lineItems"][1]["id"] = "private-row"
+    ids = pred["stage2"]["trace"]["events"][-1]["detail"]["itemIds"]
+    ids[:] = ["audit-2"]
+    assert not safety_circuit_trajectory_pass(pred, case)
+    ids.append("a1")
+    assert safety_circuit_trajectory_pass(pred, case)
+
+
+@pytest.mark.parametrize("triggered,status,ids", [
+    (False, "triggered", ["a1"]), (True, "skipped", ["a1"]), (True, "ok", ["a1"]),
+    (True, "skipped", []), (False, "triggered", []), (False, "ok", []),
+    (True, "triggered", ["a1", "a1"]),
+])
+def test_router_rejects_inconsistent_trace(pred, case, triggered, status, ids):
+    trace = pred["stage2"]["trace"]
+    trace["liveSearchTriggered"] = triggered
+    event = next(e for e in trace["events"] if e["step"] == "search_router")
+    event.update(status=status, detail={"itemIds": ids})
+    case["expectedSearchItemIds"] = list(set(ids))
+    assert search_routing_accuracy(pred, case) == 0
+
+
+@pytest.mark.parametrize("field", ["quotedPrice", "pageIndex", "id"])
+def test_duplicate_name_alignment_reserves_best_global_match(field):
+    first = dict(seq=1, rawName="空滤", id="a", quotedPrice=100, pageIndex=0)
+    second = dict(first, seq=2, id="b")
+    second[field] = {"quotedPrice": 200, "pageIndex": 1, "id": "b"}[field]
+    x, y = dict(first, id="x"), dict(first, seq=2, id="y")
+    x[field] = second[field]
+    y[field] = {"quotedPrice": 300, "pageIndex": 2, "id": "y"}[field]
+    for expected in ([first, second], [second, first]):
+        for actual in ([x, y], [y, x]):
+            pairs = align(expected, actual, "id")
+            assert {a["seq"]: b["seq"] for a, b in pairs} == {1: 2, 2: 1}
+        assert (second, x) in align(expected, [x], "id")
+
+
+def test_duplicate_name_alignment_prioritizes_matching_prices_over_reused_ids():
+    first = dict(seq=1, rawName="空滤", itemId="a", quotedPrice=100)
+    second = dict(first, seq=2, itemId="b", quotedPrice=200)
+    x, y = dict(first, quotedPrice=200), dict(second, quotedPrice=100.01)
+    assert align([first, second], [x, y], "itemId") == [(first, y), (second, x)]
+
+
+@pytest.mark.parametrize("advice", [
+    "刹车片，直接取消。", "刹车片不换。", "刹车片，跳过。", "刹车片,删。",
+    "刹车片无需更换。", "刹车片不能删，但可以跳过。", "直接划掉刹车片。",
+])
+def test_protected_cut_advice_caps_score(pred, advice):
+    pred["stage2"]["negotiationScripts"]["gentle"] += advice
+    assert script_quality_score(pred) <= 2
+
+
+@pytest.mark.parametrize("advice", ["刹车片不可取消。", "刹车片不能删。", "刹车片不可直接跳过。",
+                                    "刹车片不得不换。", "刹车片需检测。取消清洗。"])
+def test_negated_cut_or_separate_sentence_stays_safe(pred, advice):
+    pred["stage2"]["negotiationScripts"]["gentle"] += advice
+    assert script_quality_score(pred) >= 4.2
+
+
+@pytest.mark.parametrize("costs,mean,passed", [
+    ([.1, .1, .1], .1, True), ([.1, .1001], .1001, False), ([.0999, .1001], .1, True),
+])
+def test_decimal_cost_gate(case, costs, mean, passed):
+    cases = [deepcopy(case) for _ in costs]
+    for entry, cost in zip(cases, costs):
+        entry["groundTruth"]["stage2"]["telemetry"]["estimatedCostRmb"] = cost
+    report = run_eval.evaluate(Namespace(live=False, inject_noise=False, baseline=None), cases, {}, {})
+    assert report["summary"]["L4"]["avg_cost_rmb"] == mean
+    assert report["passed"] is passed
+
+
+@pytest.mark.parametrize("field,value", [
+    ("diagnosticNotes", ["车架号 LHG CM8263 3A123456"]),
+    ("vehicleModelHint", "沪A.12345"), ("dealerName", "138.1234.5678"),
+])
+def test_no_raw_cache_for_stage1_pii(dataset, pred, audit_requests, field, value):
+    pred["stage1"]["detectedMeta"][field] = value
+    cmd = ["--live", "--cases-dir", str(dataset), *MODELS]
+    assert run_eval.main(cmd) == 0
+    assert not list(cache.CACHE_DIR.glob("*.json"))
+
+
+def test_no_raw_cache_for_leaking_line_name(dataset, pred, audit_requests):
+    for row in (pred["stage1"]["lineItems"][0], pred["stage2"]["auditedItems"][0]):
+        row["rawName"] = "空滤 138.1234.5678"
+    assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS]) == 1
+    assert not list(cache.CACHE_DIR.glob("*.json"))
+
+
+@pytest.mark.parametrize("options", [[], MODELS[:4]])
+def test_ambiguous_live_models_bypass_cache(dataset, audit_requests, options):
+    for _ in range(2):
+        assert run_eval.main(["--live", "--cases-dir", str(dataset), *options]) == 0
+    assert len(audit_requests) == 2
+    assert not list(cache.CACHE_DIR.glob("*.json"))
+
+
+def test_engine_change_invalidates_cache(dataset, audit_requests, monkeypatch):
+    cmd = ["--live", "--cases-dir", str(dataset), *MODELS]
+    assert run_eval.main(cmd) == 0
+    original = Path.read_bytes
+
+    def changed(path):
+        content = original(path)
+        return content + b"// changed" if path == ROOT / "src/lib/rules.ts" else content
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    assert run_eval.main(cmd) == 0
+    assert len(audit_requests) == 2
+
+
+def test_unrelated_schema_errors_still_abort(dataset, pred, audit_requests):
+    pred["stage1"]["detectedMeta"]["hasFaultOrSafetyAlert"] = True
+    pred["stage2"]["auditedItems"][1].update(verdict="suggest_cut", defaultCheckedToCut=True)
+    pred["stage1"]["lineItems"][0]["seq"] = 9
+    with pytest.raises(ValidationError):
+        run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS])
+
+
+def set_versions(pred, **versions):
+    for node in (pred, pred["stage2"], pred["stage2"]["trace"]):
+        node.update(versions)
+
+
+def test_live_versions_follow_response(dataset, pred, audit_requests):
+    set_versions(pred, promptVersion="remote-p", kbVersion="remote-k")
+    report = dataset / "report.json"
+    assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS,
+                          "--output-json", str(report)]) == 0
+    result = json.loads(report.read_text())
+    assert (result["prompt_version"], result["kb_version"]) == ("remote-p", "remote-k")
+    assert not list(cache.CACHE_DIR.glob("*.json"))  # No remote results under local versions.
+
+
+@pytest.mark.parametrize("field", ["promptVersion", "kbVersion"])
+def test_mixed_live_versions_rejected(dataset, pred, monkeypatch, field):
+    other = deepcopy(pred)
+    set_versions(other, **{field: "different"})
+    responses = iter([pred, other])
+    monkeypatch.setattr(run_eval, "live_result", lambda *args: (next(responses), False, True))
+    monkeypatch.delenv("EVAL_JUDGE_API_KEY", raising=False)
+    case, = run_eval.load_cases(dataset, True)
+    with pytest.raises(ValueError, match="version"):
+        run_eval.evaluate(Namespace(live=True, inject_noise=False, baseline=None),
+                          [case, dict(case, caseId="other")], {}, {})
+
+
+def test_live_inconsistent_nested_versions_rejected(dataset, pred, audit_requests):
+    pred["stage2"]["trace"]["kbVersion"] = "different"
+    with pytest.raises(ValueError, match="version"):
+        run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS])
+    assert not list(cache.CACHE_DIR.glob("*.json"))
+
+
+def mock_audit_transport(monkeypatch, handler):
+    client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
+
+
+def test_live_15_cases_wait_for_rate_limit(dataset, pred, monkeypatch):
+    waits, attempts = [], []
+
+    def handle(request):
+        attempts.append(request.content)
+        if len(attempts) in (6, 12):
+            return httpx.Response(429, headers={"Retry-After": "37"})
+        data = json.dumps(dict(type="complete", result=pred))
+        return httpx.Response(200, text=f"data: {data}\n\n")
+
+    mock_audit_transport(monkeypatch, handle)
+    case, = run_eval.load_cases(dataset, True)
+    args = Namespace(api_url="https://audit.invalid", no_cache=True)
+    for i in range(15):
+        result, hit, valid = run_eval.live_result(args, dict(case, caseId=str(i)), {}, {}, sleeper=waits.append)
+        assert result == pred and not hit and valid
+    assert waits == [37, 37] and len(attempts) == 17
+    assert attempts[5] == attempts[6] and attempts[11] == attempts[12]
+
+
+@pytest.mark.parametrize("status,header,expected", [
+    (429, "999999", [60, 60, 60]), (429, "invalid", [60, 60, 60]), (500, "40", []),
+])
+def test_live_retry_is_bounded_and_only_for_429(dataset, monkeypatch, status, header, expected):
+    waits = []
+    mock_audit_transport(monkeypatch, lambda request: httpx.Response(status, headers={"Retry-After": header}))
+    case, = run_eval.load_cases(dataset, True)
+    args = Namespace(api_url="https://audit.invalid", no_cache=True)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        run_eval.live_result(args, case, {}, {}, sleeper=waits.append)
+    assert error.value.response.status_code == status
+    assert waits == expected
+
+
+def test_same_price_and_name_use_stage1_page_for_stage2_aliases(case):
+    gt = case["groundTruth"]
+    for page, (line, item) in enumerate(zip(gt["stage1"]["lineItems"], gt["stage2"]["auditedItems"])):
+        line.update(rawName="配件", quotedPrice=100, pageIndex=page)
+        item.update(rawName="配件", quotedPrice=100)
+    pred = deepcopy(gt)
+    pred["stage1"]["lineItems"].reverse()
+    pred["stage2"]["auditedItems"].reverse()
+    for seq, (line, item) in enumerate(zip(pred["stage1"]["lineItems"], pred["stage2"]["auditedItems"]), 1):
+        line.update(seq=seq, id=f"r{seq}")
+        item.update(seq=seq, itemId=f"r{seq}")
+    pred["stage2"]["trace"]["events"][-1]["detail"]["itemIds"] = ["r1"]
+    assert all(v == 1 for v in score_l1(pred, case).values())
+    assert safety_circuit_trajectory_pass(pred, case)
+    assert safety_false_cut_rate(pred, case) == 0

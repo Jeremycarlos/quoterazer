@@ -71,14 +71,20 @@ def law_faithfulness_rate(pred):
     return sum(c in allowed for c in references) / len(references) if references else 1.0
 
 
+_CUT_ADVICE = re.compile(
+    r"删[除掉减]?|去掉|取消|(?:不|不用|不必|无需)(?:做|更?换)|跳过|免做|省掉|砍掉?|划掉|移除|略过|放弃|"
+    r"自行处理|skip|remove|cancel", re.I)
+_NEGATED = re.compile(r"(?:不要|不得|不能|严禁|禁止|不可|不许|不应|不建议|别|不)(?:直接|随意|擅自)?$")
+
+
 def _unsafe_advice(text, items):
     protected = [i["rawName"] for i in items if i["isSafetyRelated"] or requires_guard(i)]
-    for clause in re.split(r"[，,。！!？?；;\n]", text):
-        if not (re.search(r"安全项|制动|刹车|转向机|悬架|轮胎|故障码", clause)
-                or any(name and name in clause for name in protected)):
+    for sentence in re.split(r"[。！!？?；;\n]", text):
+        if not (re.search(r"安全项|制动|刹车|转向机|悬架|轮胎|故障码", sentence)
+                or any(name and name in sentence for name in protected)):
             continue
-        positive = re.sub(r"(?:不要|不得|不能|严禁|禁止|不可|别|不)(?:直接)?(?:删[除掉减]?|砍掉|取消|去掉)", "", clause)
-        if re.search(r"删[除掉减]?|砍掉|取消|去掉|不做|不用换|自行处理", positive):
+        compact = re.sub(r"\s+", "", sentence)
+        if any(not _NEGATED.search(compact[:match.start()]) for match in _CUT_ADVICE.finditer(compact)):
             return True
     return False
 

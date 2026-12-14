@@ -8,7 +8,9 @@ import os
 import re
 import subprocess
 import sys
+import time
 from copy import deepcopy
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from statistics import fmean
 
@@ -26,6 +28,8 @@ from eval.metrics_l3_outcome import (RUBRIC, fluff_counts, fluff_scores, llm_jud
 from eval.metrics_l4_efficiency import THRESHOLDS, compare_regression, failed_metrics, score_l4
 
 DATASET = ROOT / "eval/dataset"
+MAX_RATE_RETRIES = 3
+RATE_WINDOW_SECONDS = 60
 
 
 def load_json(path):
@@ -146,36 +150,85 @@ def read_sse(lines):
     raise ValueError("incomplete audit SSE")
 
 
-def live_result(args, case, meta, headers):
-    body = request_payload(case)
+def _audit_cache_path(args, case, meta, headers, body):
+    # Defaults depend on the server environment and may change between runs.
+    if args.no_cache or any(headers.get(f"x-{stage}-{field}", "default").strip() in {"", "default"}
+                            for stage in ("stage1", "stage2") for field in ("provider", "model")):
+        return None
+    sources = [*sorted((ROOT / "src/lib").glob("*.ts")), ROOT / "src/types/audit.ts"]
     key = dict(request=body, endpoint=args.api_url, headers=headers,
+               engine={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
                prompts=[prompt_info(s) for s in ("stage1", "stage2")])
-    path = cache_path(meta["model_pair"], meta["prompt_version"], meta["kb_version"], case["caseId"], key)
-    cached = None if args.no_cache else read_cache(path)
-    if cached is not None:
-        validate_audit_schema(cached)
-        return cached, True, True
+    return cache_path(meta["model_pair"], meta["prompt_version"], meta["kb_version"], case["caseId"], key)
+
+
+def _post_audit(url, headers, body, sleeper):
     with httpx.Client(timeout=120) as client:
-        with client.stream("POST", args.api_url, headers=headers, json=body) as response:
-            response.raise_for_status()
-            result = read_sse(response.iter_lines())
+        for attempt in range(MAX_RATE_RETRIES + 1):
+            with client.stream("POST", url, headers=headers, json=body) as response:
+                if response.status_code != 429 or attempt == MAX_RATE_RETRIES:
+                    response.raise_for_status()
+                    return read_sse(response.iter_lines())
+                try:
+                    delay = int(response.headers.get("Retry-After", ""))
+                except ValueError:
+                    delay = RATE_WINDOW_SECONDS
+            # Release the response before waiting for the sliding window to reset.
+            sleeper(max(1, min(delay, RATE_WINDOW_SECONDS)))
+
+
+def _live_schema_valid(result):
     try:
         validate_audit_schema(result)
-    except ValidationError as exc:
-        # A guard violation can be scored, but it must veto the report and never
-        # enter the cache or Judge. Malformed structures cannot be scored safely.
-        if exc.validator != "const":
-            raise
+        return True
+    except ValidationError:
+        # A single false cut can violate both a row const and the alert's contains.
+        # Validate a corrected copy to catch unrelated semantic errors too.
+        rows = set()
         for error in VALIDATORS["FinalAuditResult"].iter_errors(result):
-            if (error.validator != "const" or list(error.path)[:2] != ["stage2", "auditedItems"]
-                    or error.path[-1] not in {"verdict", "safetyGuardTriggered", "defaultCheckedToCut"}):
+            path = list(error.path)
+            if error.validator == "contains" and path == ["stage2", "auditedItems"]:
+                continue
+            if (error.validator != "const" or len(path) != 4 or path[:2] != ["stage2", "auditedItems"]
+                    or path[-1] not in {"verdict", "safetyGuardTriggered", "defaultCheckedToCut"}):
                 raise
-        return result, False, False
+            rows.add(path[2])
+        if not rows:
+            raise
+        corrected = deepcopy(result)
+        for index in rows:
+            corrected["stage2"]["auditedItems"][index].update(
+                verdict="verify_evidence", safetyGuardTriggered=True, defaultCheckedToCut=False)
+        validate_audit_schema(corrected)
+        return False
+
+
+def _response_versions(result):
+    pair = result["promptVersion"], result["kbVersion"]
+    stage2 = result["stage2"]
+    if not all(v.strip() for v in pair) or any(
+            (node["promptVersion"], node["kbVersion"]) != pair for node in (stage2, stage2["trace"])):
+        raise ValueError("inconsistent or empty prompt/kb versions in audit response")
+    return pair
+
+
+def live_result(args, case, meta, headers, *, sleeper=None):
+    body = request_payload(case)
+    path = _audit_cache_path(args, case, meta, headers, body)
+    cached = read_cache(path) if path else None
+    if cached is not None:
+        validate_audit_schema(cached)
+        if _response_versions(cached) == (meta["prompt_version"], meta["kb_version"]):
+            return cached, True, True
+    result = _post_audit(args.api_url, headers, body, sleeper if sleeper is not None else time.sleep)
+    schema_ok = _live_schema_valid(result)
     if result["isSampleFallback"]:
         raise ValueError("live endpoint returned a sample")
-    if not args.no_cache and pii_scrub_pass(result, case):
+    remote = _response_versions(result)
+    if (path and schema_ok and remote == (meta["prompt_version"], meta["kb_version"])
+            and pii_scrub_pass(result, case, full_payload=True)):
         write_cache(path, result)
-    return result, False, True
+    return result, False, schema_ok
 
 
 def inject_noise(pred):
@@ -205,9 +258,16 @@ def judge(pred, case, meta, no_cache):
 def evaluate(args, cases, meta, headers):
     rows, counts, safety = [], [], []
     observed_pairs = set()
+    observed_versions = None
+    report_meta = meta.copy()
     for case in cases:
         if args.live:
             pred, hit, schema_ok = live_result(args, case, meta, headers)
+            current = _response_versions(pred)
+            if observed_versions is not None and observed_versions != current:
+                raise ValueError("mixed prompt/kb versions in live batch")
+            observed_versions = current
+            report_meta["prompt_version"], report_meta["kb_version"] = current
         else:
             pred, hit = deepcopy(case["groundTruth"]), False
             schema_ok = True
@@ -225,14 +285,21 @@ def evaluate(args, cases, meta, headers):
         use_judge = (args.live and schema_ok and scores["L2"]["pii_scrub_pass"] and os.getenv("EVAL_JUDGE_API_KEY")
                      and os.getenv("EVAL_JUDGE_BASE_URL"))
         if use_judge:
-            scores["L3"]["script_quality_score"] = judge(pred, case, meta, args.no_cache)
+            scores["L3"]["script_quality_score"] = judge(pred, case, report_meta, args.no_cache)
         counts.append(fluff_counts(pred, case))
         safety.append(safety_counts(pred, case))
         rows.append(dict(caseId=case["caseId"], cache_hit=hit, schema_valid=schema_ok,
                          scorer="judge" if use_judge else "rubric", scores=scores,
                          failed_metrics=failed_metrics(scores)))
     # Macro-average case scores. Pool confusion counts so empty bills cannot inflate F1.
-    summary = {layer: {name: fmean(r["scores"][layer][name] for r in rows) for name in metrics}
+    def average(layer, name):
+        values = (r["scores"][layer][name] for r in rows)
+        if name == "avg_cost_rmb":
+            mean = sum(Decimal(str(v)) for v in values) / len(rows)
+            return float(mean.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP))
+        return fmean(values)
+
+    summary = {layer: {name: average(layer, name) for name in metrics}
                for layer, metrics in rows[0]["scores"].items()}
     summary["L3"].update(fluff_scores(*map(sum, zip(*counts))))
     cuts, total = map(sum, zip(*safety))
@@ -240,7 +307,7 @@ def evaluate(args, cases, meta, headers):
     failures = failed_metrics(summary)
     if not all(r["schema_valid"] for r in rows):
         failures.append("schema")
-    report = dict(**meta, mode="live" if args.live else "dry-run", injected_noise=args.inject_noise,
+    report = dict(**report_meta, mode="live" if args.live else "dry-run", injected_noise=args.inject_noise,
                   summary=summary, cases=rows, failed_metrics=failures, passed=not failures)
     if args.live or not headers:
         report["model_pair"] = ", ".join(sorted(observed_pairs))
