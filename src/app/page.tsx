@@ -17,11 +17,19 @@ export default function HomePage() {
   const {
     theme, setTheme, screen, sampleKey, vehicleContext, activePages, activeResult, summary,
     startLiveAudit, startSampleAudit, handleStageAction, activeUtility, setActiveUtility,
-    openCapture, captureSheet, showToast,
+    openCapture, captureSheet, closeUtility, showToast,
   } = workflow;
   const goHome = () => handleStageAction("home");
-  const closeUtility = () => setActiveUtility(null);
   const trySample = () => startSampleAudit(sampleKey);
+  const isMismatchDemo = Boolean(workflow.suspectItemId);
+
+  function openShare() {
+    if (isMismatchDemo) {
+      showToast("合计偏差演练模式下不支持导出战报，请先校准或返回真实工单");
+      return;
+    }
+    workflow.setShareOpen(true);
+  }
 
   return <PhoneFrameShell theme={theme} onThemeChange={setTheme} screen={screen}
     sampleKey={sampleKey} onSampleChange={key => startSampleAudit(key, false)}
@@ -31,6 +39,16 @@ export default function HomePage() {
       onCapture={openCapture} onOpenUtility={setActiveUtility} onOpenSample={startSampleAudit} onToast={showToast} />}
 
     {screen === "scan" && <>
+      <style>{`
+        @media (prefers-reduced-motion: no-preference) {
+          @keyframes audit-row-light { from { opacity: 0; } to { opacity: 1; } }
+          .qr-scan-photo .scan-row-mock { animation: audit-row-light 150ms ease-out both; }
+          .qr-scan-photo .scan-row-mock:nth-of-type(2) { animation-delay: 50ms; }
+          .qr-scan-photo .scan-row-mock:nth-of-type(3) { animation-delay: 100ms; }
+          .qr-scan-photo .scan-row-mock:nth-of-type(4) { animation-delay: 150ms; }
+          .qr-scan-photo .scan-row-mock:nth-of-type(n+5) { animation-delay: 200ms; }
+        }
+      `}</style>
       <header className="rep-nav">
         <button type="button" className="rep-nav-btn" onClick={goHome}><ChevronLeft size={16} aria-hidden="true" />首页</button>
         <span className="doc-stage" role="status">
@@ -53,14 +71,15 @@ export default function HomePage() {
         </div>
       </section> : workflow.fast ? <div className="scan-screen" role="status">正在加载脱敏样单…</div>
         : <LaserScanTransition step={workflow.scanStep} sampleKey={sampleKey} pages={activePages}
-          stage1={workflow.stage1Preview} shortCircuitReason={workflow.shortCircuitReason}
-          onRetry={() => openCapture("camera")} onTrySample={trySample} />}
+          stage1={workflow.stage1Preview} auditedItems={workflow.scanAuditedItems}
+          shortCircuitReason={workflow.shortCircuitReason}
+          onRetry={() => openCapture(captureSheet.source)} onTrySample={trySample} />}
     </>}
 
     {screen === "report" && activeResult && summary && <>
       <nav className="flex shrink-0 items-center gap-1.5 bg-surface px-3 py-1" aria-label="审单工具">
         <span className="doc-stage mr-auto" role="status">
-          {workflow.suspectItemId ? "合计偏差演练" : workflow.isSampleFallback ? "脱敏样单体验" : "实时审单"}
+          {isMismatchDemo ? "合计偏差演练" : workflow.isSampleFallback ? "脱敏样单体验" : "实时审单"}
         </span>
         <button type="button" className="icon-pill-btn" onClick={() => openCapture("camera")}>
           <Camera size={13} aria-hidden="true" />拍单
@@ -76,11 +95,11 @@ export default function HomePage() {
         vehicleContext={workflow.reportVehicle} review={workflow.review} onReviewChange={workflow.updateReview}
         suspectItemId={workflow.suspectItemId} fallbackMode={workflow.fallbackMode} onFallbackModeChange={workflow.setFallbackMode}
         theme={theme} onThemeChange={setTheme} onBack={goHome} onToast={showToast}
-        onOpenTelemetry={() => workflow.setTelemetryOpen(true)} onOpenShare={() => workflow.setShareOpen(true)}
+        onOpenTelemetry={() => workflow.setTelemetryOpen(true)} onOpenShare={openShare}
         onOpenTeleprompter={() => workflow.setTeleprompterOpen(true)} />
       <TeleprompterSheet open={workflow.teleprompterOpen} onClose={() => workflow.setTeleprompterOpen(false)}
         summary={summary} rebuttalCards={activeResult.stage2.rebuttalCards} />
-      <SharePosterSheet open={workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
+      <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
         result={activeResult} summary={summary} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
         stage2={activeResult.stage2} />
@@ -91,10 +110,7 @@ export default function HomePage() {
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />
     <PriceLookupSheet open={activeUtility === "price"} onClose={closeUtility} />
     <GarageSheet open={activeUtility === "garage"} onClose={closeUtility}
-      vehicleContext={vehicleContext} onSave={(context, key) => {
-        workflow.saveVehicle(context, key);
-        if (screen === "report") showToast("已保存车况，下次拍单时生效。");
-      }} />
+      vehicleContext={vehicleContext} onSave={workflow.saveVehicle} />
     <StandaloneRebuttalSheet open={activeUtility === "rebuttal"} onClose={closeUtility} />
   </PhoneFrameShell>;
 }

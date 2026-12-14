@@ -2,16 +2,17 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_META } from "../../data/samples";
-import { computeAuditSummary, formatMoney, type AuditReviewState } from "@/components/DraggableAuditDrawer";
+import { computeAuditSummary, formatMoney, type AuditReviewState, type AuditReviewSummary } from "@/components/DraggableAuditDrawer";
 import { mileageText, type CaptureSource, type HomeUtility, type RecentQuote, type VehicleContext } from "@/components/HomeDashboard";
 import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
 import type { PreparedPage } from "@/lib/image-prep";
 import {
-  AuditStreamEventSchema, type AuditRequest, type AuditSampleKey, type AuditStreamEvent,
+  AuditStreamEventSchema, type AuditedItem, type AuditRequest, type AuditSampleKey, type AuditStreamEvent,
   type FinalAuditResult, type Stage1Output, type VehicleTier,
 } from "@/types/audit";
 
+const MAX_HISTORY = 5;
 const sampleByTier: Record<VehicleTier, AuditSampleKey> = {
   mainstream_ice: "corolla", luxury_bba: "bmw", new_energy_ev: "byd",
 };
@@ -21,6 +22,7 @@ interface Scan {
   step: ScanStep;
   fast: boolean;
   stage1?: Stage1Output;
+  auditedItems?: AuditedItem[];
   rejection?: string;
   error?: string;
 }
@@ -67,9 +69,8 @@ async function* readAuditStream(response: Response, signal: AbortSignal): AsyncG
   }
 }
 
-function recentQuote({ id, result, vehicle, pages, review }: Quote): RecentQuote {
+function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = computeAuditSummary(result, review)): RecentQuote {
   const { detectedMeta: meta } = result.stage1;
-  const summary = computeAuditSummary(result, review);
   const model = meta.vehicleModelHint || vehicle.vehicleModelHint || "车辆维保";
   const mileage = mileageText(meta.mileageKm ?? vehicle.mileageKm, meta.vehicleAgeYears ?? vehicle.vehicleAgeYears);
   return {
@@ -119,10 +120,14 @@ function simulateMismatch({ result, review }: Quote) {
 
 export function useAuditWorkflow() {
   const [theme, setTheme] = useState<QuoteRazorTheme>("ferrari");
-  const [vehicleContext, setVehicleContext] = useState<VehicleContext>(SAMPLE_META.corolla.vehicleContext);
+  const [vehicleContext, setVehicleContext] = useState<VehicleContext>({
+    ...SAMPLE_META.corolla.vehicleContext, vehicleModelHint: undefined,
+  });
+  const [vehicleConfirmed, setVehicleConfirmed] = useState(false);
+  const pendingLivePages = useRef<PreparedPage[] | null>(null);
   const [sampleKey, setSampleKey] = useState<AuditSampleKey>("corolla");
   const [scan, setScan] = useState<Scan | null>(null);
-  const [history, setHistory] = useState<Quote[]>([]);
+  const [history, setHistory] = useState<(Quote & { recent: RecentQuote })[]>([]);
   const [auditId, setAuditId] = useState("");
   const [mismatch, setMismatch] = useState<ReturnType<typeof simulateMismatch>>(null);
   const [fallbackMode, setFallbackMode] = useState(false);
@@ -142,8 +147,8 @@ export function useAuditWorkflow() {
   const screen: QuoteRazorScreen = scan ? "scan" : quote ? "report" : "home";
   const activeResult = mismatch?.result ?? quote?.result ?? null;
   const review = mismatch?.review ?? quote?.review;
-  const summary = activeResult && review ? computeAuditSummary(activeResult, review) : null;
-  const recentQuotes = useMemo(() => history.map(recentQuote), [history]);
+  const summary = useMemo(() => activeResult && review ? computeAuditSummary(activeResult, review) : null, [activeResult, review]);
+  const recentQuotes = useMemo(() => history.map(entry => entry.recent), [history]);
 
   function showToast(message: string) {
     setToast({ message, id: ++toastSequence.current });
@@ -151,7 +156,23 @@ export function useAuditWorkflow() {
 
   function saveVehicle(context: VehicleContext, key = sampleByTier[context.vehicleTier]) {
     setVehicleContext(context);
+    setVehicleConfirmed(true);
     setSampleKey(key);
+    const pages = pendingLivePages.current;
+    if (pages) {
+      pendingLivePages.current = null;
+      void runAudit({ pages }, context);
+    } else if (screen === "report") {
+      showToast("已保存车况，下次拍单时生效。");
+    }
+  }
+
+  function closeUtility() {
+    if (pendingLivePages.current) {
+      pendingLivePages.current = null;
+      setToast(null);
+    }
+    setActiveUtility(null);
   }
 
   function openCapture(source: CaptureSource) {
@@ -164,7 +185,7 @@ export function useAuditWorkflow() {
 
   function closeSheets() {
     closeCapture();
-    setActiveUtility(null);
+    closeUtility();
     setTeleprompterOpen(false);
     setShareOpen(false);
     setTelemetryOpen(false);
@@ -184,12 +205,16 @@ export function useAuditWorkflow() {
     const entry = history.find(item => item.id === id);
     if (!entry) return;
     changeAudit(id);
-    saveVehicle(entry.vehicle, entry.result.sampleKey);
+    setSampleKey(entry.result.sampleKey ?? sampleByTier[entry.vehicle.vehicleTier]);
   }
 
-  function updateReview(next: AuditReviewState) {
+  function updateReview(next: AuditReviewState, nextSummary: AuditReviewSummary) {
     if (mismatch) setMismatch({ ...mismatch, review: next });
-    else setHistory(previous => previous.map(item => item.id === auditId ? { ...item, review: next } : item));
+    else if (quote && quote.review !== next) {
+      const updated = { ...quote, review: next };
+      const recent = recentQuote(updated, nextSummary);
+      setHistory(previous => previous.map(item => item.id === auditId ? { ...updated, recent } : item));
+    }
   }
 
   function showMismatch(entry: Quote) {
@@ -198,14 +223,13 @@ export function useAuditWorkflow() {
     if (!demo) showToast("本单没有可校准的明细，请选择样单演练。");
   }
 
-  async function runAudit(source: AuditSource) {
+  async function runAudit(source: AuditSource, vehicle = vehicleContext) {
     const id = String(++auditSequence.current);
     changeAudit(id);
     const controller = new AbortController();
     request.current = controller;
     const { signal } = controller;
     let pages = "pages" in source ? source.pages : [];
-    let vehicle = vehicleContext;
     const fast = "key" in source && !source.withScan;
     if ("pages" in source) setScan({ pages, step: 1, fast });
 
@@ -218,7 +242,7 @@ export function useAuditWorkflow() {
 
     function replay(key: AuditSampleKey) {
       vehicle = SAMPLE_META[key].vehicleContext;
-      saveVehicle(vehicle, key);
+      setSampleKey(key);
       pages = [];
       setScan({ pages, step: 1, fast });
       return post("/api/audit/sample", { sampleKey: key, fast });
@@ -269,11 +293,19 @@ export function useAuditWorkflow() {
             fail(event.message || "审单未完成，请重试或体验示例单。");
             return;
           case "complete": {
+            window.clearTimeout(timer);
+            if (pages.length && !fast && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+              setScan({ pages, step: 2, fast, stage1: event.result.stage1, auditedItems: event.result.stage2.auditedItems });
+              await new Promise<void>(resolve => window.setTimeout(resolve, 380));
+              if (signal.aborted) return;
+            }
             const entry: Quote = {
               id, pages, vehicle, result: event.result,
               review: { checked: {}, editedPrices: {}, symptomActive: vehicle.hasAbnormalSymptom },
             };
-            setHistory(previous => [entry, ...previous]);
+            const record = { ...entry, recent: recentQuote(entry) };
+            // Only retained records own page data. Dropping the oldest releases its data URLs.
+            setHistory(previous => [record, ...previous.slice(0, MAX_HISTORY - 1)]);
             setScan(null);
             if ("demo" in source && source.demo === "sum-mismatch") showMismatch(entry);
             if ("demo" in source && source.demo === "fallback") setFallbackMode(true);
@@ -291,6 +323,13 @@ export function useAuditWorkflow() {
   }
 
   function startLiveAudit(pages: PreparedPage[]) {
+    if (!vehicleConfirmed) {
+      closeCapture();
+      pendingLivePages.current = pages;
+      setActiveUtility("garage");
+      showToast("请先确认您的车系、里程与车龄，保存后立即开始实单审计");
+      return;
+    }
     return runAudit({ pages });
   }
 
@@ -308,14 +347,15 @@ export function useAuditWorkflow() {
   }
 
   return {
-    theme, setTheme, screen, vehicleContext, saveVehicle, sampleKey, auditId,
+    theme, setTheme, screen, vehicleContext, vehicleConfirmed, saveVehicle, sampleKey, auditId,
     scanStep: scan?.step ?? (quote ? 3 : 1), stage1Preview: scan?.stage1 ?? activeResult?.stage1,
+    scanAuditedItems: scan?.auditedItems,
     shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, fast: scan?.fast,
     activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle,
     isSampleFallback: activeResult?.isSampleFallback ?? false,
     fallbackMode, setFallbackMode, suspectItemId: mismatch?.suspectItemId,
     review, updateReview, summary, recentQuotes, openRecent,
-    captureSheet, openCapture, closeCapture, activeUtility, setActiveUtility,
+    captureSheet, openCapture, closeCapture, activeUtility, setActiveUtility, closeUtility,
     teleprompterOpen, setTeleprompterOpen, shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,
   };
