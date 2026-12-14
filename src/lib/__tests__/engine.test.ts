@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SAMPLES } from "../../../data/samples.ts";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
-import { AuditedItemSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
+import { AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
 import {
   determineMaintenanceStage, getBenchmarkKB, matchBenchmarkItem, shouldTriggerLiveSearch,
 } from "../rules.ts";
 import {
-  applySafetyGuardrail, getRegulationsKB, sanitizeAuditLawCitations,
+  applySafetyGuardrail, applySafetyGuardrails, applySafetyGuardrailsToItems, getRegulationsKB,
+  sanitizeAuditLawCitations, sanitizeLawCitationsInText,
   scrubPiiText, scrubStage1ForStage2, validateLawCodes,
 } from "../guardrails.ts";
 import { computeDeterministicConfidence } from "../confidence.ts";
@@ -75,6 +76,42 @@ test("unknown and incompatible items route to search even at low prices", () => 
   }
 });
 
+test("hardware containing a service alias or keyword routes to live search", () => {
+  for (const name of [
+    "变速箱油底壳", "刹车片磨损传感器", "刹车油管", "更换变速箱油底壳垫", "火花塞套筒",
+    "发动机冷却液温度传感器", "冷却液循环泵", "变速箱油电磁阀", "防冻液软管",
+    "空调滤芯控制模块", "刹车油液位开关", "节气门雾化继电器", "火花塞线束", "冷却液 Sensor",
+    "空调滤芯外壳", "冷却液储液罐", "空调滤芯盖板",
+  ]) {
+    const match = matchBenchmarkItem(name, "mainstream_ice");
+    assert.deepEqual(match, { matched: false, matchType: "none" }, name);
+    assert.equal(shouldTriggerLiveSearch({ quotedPrice: 99 }, match).shouldSearch, true);
+  }
+  assert.equal(matchBenchmarkItem("原厂发动机冷却液更换", "mainstream_ice").standardId, "coolant");
+  assert.equal(matchBenchmarkItem("更换前后刹车片（含工时）", "mainstream_ice").standardId, "brake_pads");
+  assert.equal(matchBenchmarkItem("原厂空调管路臭氧杀菌套餐", "mainstream_ice").standardId, "ac_deodorize");
+  assert.equal(matchBenchmarkItem("空调管路臭氧杀菌", "mainstream_ice").matchType, "exact_alias");
+  assert.equal(matchBenchmarkItem("空调管路臭氧杀菌（工时）", "mainstream_ice").standardId, "ac_deodorize");
+});
+
+test("legitimate service and OEM suffixes still allow fuzzy matches", () => {
+  for (const [name, standardId] of [
+    ["宝马 空滤 13717590597", "air_filter"],
+    ["刹车片更换（含工时费）", "brake_pads"],
+    ["空滤（含更换工时）", "air_filter"],
+    ["机油机滤（基础保养）", "oil_filter_service"],
+    ["原厂发动机深度SPA清洁套餐", "engine_carbon_clean"],
+    ["发动机内部清洗套餐", "engine_internal_flush"],
+    ["发动机深度清洗", "engine_internal_flush"],
+    ["节气门深度清洗", "throttle_clean"],
+    ["三元催化清洗套餐", "catalytic_clean"],
+    ["发动机深度清洗套餐", "engine_internal_flush"],
+    ["节气门精细清洗", "throttle_clean"],
+  ]) {
+    assert.equal(matchBenchmarkItem(name, "mainstream_ice").standardId, standardId, name);
+  }
+});
+
 test("search requires both strict price thresholds and a positive ceiling", () => {
   const route = (name: string, quotedPrice: number) =>
     shouldTriggerLiveSearch({ quotedPrice }, matchBenchmarkItem(name, "mainstream_ice"));
@@ -127,6 +164,80 @@ test("symptom, benchmark and previous safety flags independently override the mo
   assert.ok(applySafetyGuardrail({ ...proposedCut, safetyGuardTriggered: true }, normal).triggered);
 });
 
+test("symptoms protect sensitive IDs and raw terms despite a false model flag", () => {
+  const symptoms = { hasAbnormalSymptom: true };
+  for (const matchedStandardId of [
+    "spark_plug", "throttle_clean", "engine_carbon_clean", "engine_internal_flush",
+    "coolant", "transmission_fluid", "ev_deep_diagnostic",
+  ]) {
+    const result = applySafetyGuardrail({ ...proposedCut, matchedStandardId }, symptoms);
+    assert.equal(result.item.verdict, "verify_evidence", matchedStandardId);
+    assert.equal(result.item.defaultCheckedToCut, false);
+  }
+  for (const rawName of [
+    "火 花 塞", "节气门", "发动机", "引擎", "冷却液", "变速箱", "轮胎", "三电", "电池",
+    "悬架", "转向", "异响", "抖动", "故障", "失火", "亮灯",
+  ]) {
+    assert.ok(applySafetyGuardrail({ ...proposedCut, rawName }, symptoms).triggered, rawName);
+  }
+  assert.equal(applySafetyGuardrail({ ...proposedCut, rawName: "空调清洗" }, symptoms).triggered, false);
+});
+
+test("an alert with no usable notes guards even an otherwise unrelated line", () => {
+  for (const diagnosticNotes of [undefined, [], [" ", "\t\n"]]) {
+    const result = applySafetyGuardrail(proposedCut, { ...normal, hasFaultOrSafetyAlert: true, diagnosticNotes });
+    assert.ok(result.triggered);
+    assert.equal(result.item.verdict, "verify_evidence");
+    assert.equal(result.item.defaultCheckedToCut, false);
+  }
+});
+
+test("quote alerts require actual note attribution even if a brake item is already guarded", () => {
+  const sample = SAMPLES.bmw;
+  const items = sample.stage2.auditedItems;
+  const alert = { ...normal, hasFaultOrSafetyAlert: true, diagnosticNotes: ["无法定位的报警"] };
+  const auditedItems = applySafetyGuardrails(items, alert);
+  assert.equal(auditedItems.length, items.length);
+  for (const item of auditedItems) {
+    assert.equal(item.verdict, "verify_evidence");
+    assert.ok(item.safetyGuardTriggered);
+    assert.equal(item.defaultCheckedToCut, false);
+  }
+  FinalAuditResultSchema.parse({
+    ...sample, stage1: { ...sample.stage1, detectedMeta: alert }, stage2: { ...sample.stage2, auditedItems },
+  });
+  const targeted = applySafetyGuardrails(items, { ...alert, diagnosticNotes: ["P0301 缺火"] });
+  assert.ok(targeted.find(item => item.matchedStandardId === "spark_plug")?.safetyGuardTriggered);
+  assert.equal(targeted.find(item => item.matchedStandardId === "dual_filter")?.verdict, "negotiate_or_diy");
+  assert.equal(applySafetyGuardrails([proposedCut], normal)[0].verdict, "suggest_cut");
+});
+
+test("an unlocated alert guards the entire quote only if no line triggered", () => {
+  const sample = SAMPLES.corolla;
+  const items = sample.stage2.auditedItems;
+  const alert = { ...normal, hasFaultOrSafetyAlert: true, diagnosticNotes: ["未知系统告警"] };
+  for (const diagnosticNotes of [undefined, [], alert.diagnosticNotes]) {
+    const context = { ...alert, diagnosticNotes };
+    const auditedItems = applySafetyGuardrailsToItems(items, context);
+    assert.equal(auditedItems.length, items.length);
+    for (const item of auditedItems) {
+      assert.equal(item.verdict, "verify_evidence");
+      assert.equal(item.safetyGuardTriggered, true);
+      assert.equal(item.defaultCheckedToCut, false);
+    }
+    FinalAuditResultSchema.parse({
+      ...sample, stage1: { ...sample.stage1, detectedMeta: context }, stage2: { ...sample.stage2, auditedItems },
+    });
+  }
+  const spark = { ...proposedCut, matchedStandardId: "spark_plug" };
+  const unrelated = { ...proposedCut, itemId: "other" };
+  const targeted = applySafetyGuardrailsToItems([spark, unrelated], { ...alert, diagnosticNotes: ["P0301"] });
+  assert.deepEqual(targeted.map(item => item.safetyGuardTriggered), [true, false]);
+  const brake = { ...proposedCut, matchedStandardId: "brake_pads" };
+  assert.equal(applySafetyGuardrailsToItems([brake, unrelated], alert)[1].verdict, "suggest_cut");
+  assert.equal(applySafetyGuardrailsToItems([unrelated], normal)[0].verdict, "suggest_cut");
+});
+
 test("selection defaults are repaired for every unguarded verdict", () => {
   for (const [verdict, expected] of [
     ["standard_keep", false], ["verify_evidence", false], ["suggest_cut", true], ["negotiate_or_diy", true],
@@ -160,6 +271,69 @@ test("OCR variants are masked and accepted by the real Stage 2 prompt", () => {
     assert.doesNotThrow(() => buildStage2UserPrompt({
       ...promptBase, lineItems: [{ ...line, rawName: result.scrubbed }],
     }));
+  }
+});
+
+test("compound contact labels and their names are masked together", () => {
+  for (const text of ["联系人姓名：王建国", "联系人姓名：张三", "联络人名称：李四", "送修人姓名：王五", "联系人 姓名: Alice Chen"]) {
+    assert.deepEqual(scrubPiiText(text), { scrubbed: "[已脱敏]", piiFound: true, matchedTypes: ["name"] }, text);
+  }
+});
+
+test("a phone field joined to an owner's name cannot hide the name", () => {
+  for (const text of ["车主张三联系电话：13800138000", "车主王建国手机：13800138000"]) {
+    const result = scrubPiiText(text + " 胎侧开裂");
+    assert.doesNotMatch(result.scrubbed, /张三|王建国|13800138000/);
+    assert.deepEqual(new Set(result.matchedTypes), new Set(["name", "phone"]));
+    assert.ok(result.scrubbed.endsWith("胎侧开裂"));
+  }
+});
+
+test("a plate ends before a measurement or an OCR-spaced fault code", () => {
+  for (const evidence of [" 4.2% 制动液含水量", " P 0 3 0 1", "4.2% 制动液含水量", "P 0 3 0 1", " 2 mm"]) {
+    assert.equal(scrubPiiText("车牌：京A12345" + evidence).scrubbed, "[已脱敏]" + evidence);
+  }
+  for (const serial of ["D12345", "D 1 2 3 4 5", "1 2 3 4 5 F", "12345X"]) {
+    assert.equal(scrubPiiText("车牌：粤B" + serial + " 4.2%").scrubbed, "[已脱敏] 4.2%");
+    assert.equal(scrubPiiText("车牌：粤B" + serial + "P0301").scrubbed, "[已脱敏]P0301");
+  }
+});
+
+test("name redaction preserves adjacent safety warnings that still trigger the guard", () => {
+  for (const warning of ["胎侧开裂", "高压绝缘异常", "胎壁鼓包", "安全气囊故障", "系统报警"]) {
+    const { scrubbed } = scrubPiiText("车主张三" + warning);
+    assert.equal(scrubbed, "[已脱敏]" + warning);
+    assert.ok(applySafetyGuardrail({ ...proposedCut, rawName: scrubbed }, normal).triggered);
+  }
+});
+
+test("wrapped data URLs leave no payload and keep following diagnostic text", () => {
+  for (const payload of ["aGVs\nbG8=", "\r\n  QUJD\r\n  REVG\r\n  Rw==", "/9j/\n4AAQ\nSkZJ"]) {
+    const result = scrubPiiText("图片 data:image/png;base64," + payload + "；胎侧开裂");
+    assert.deepEqual(result.matchedTypes, ["data_url"]);
+    assert.equal(result.scrubbed, "图片 [已脱敏]；胎侧开裂");
+  }
+  assert.equal(scrubPiiText("data:image/png;base64,aGVsbG8=\nP0301 失火").scrubbed, "[已脱敏]\nP0301 失火");
+  assert.equal(scrubPiiText("data:image/png;base64,QUJD\nREVG\nP0301 失火").scrubbed, "[已脱敏]\nP0301 失火");
+  assert.equal(scrubPiiText("data:image/png;base64,QUJD\nREVG\nP 0 3 0 1").scrubbed, "[已脱敏]\nP 0 3 0 1");
+  assert.equal(scrubPiiText("data:image/png;base64,QUJD\nRA=\n=；报警").scrubbed, "[已脱敏]；报警");
+});
+
+test("name redaction keeps adjacent Chinese diagnostics and Latin fault codes", () => {
+  for (const [text, evidence] of [
+    ["车主张三火花塞失火", "火花塞失火"], ["送修人姓名：赵六节气门异常", "节气门异常"],
+    ["联系人：Alice Chen P0301", " P0301"], ["联络人：Jean Lee U0121 报警", " U0121 报警"],
+    ["联系人：Alice Chen C0031", " C0031"], ["联系人：Max Li B1000", " B1000"],
+    ["联络人姓名: Alice Chen P0A80", " P0A80"], ["车主：Alice ChenP0301", "P0301"],
+    ["车主张三高压绝缘异常", "高压绝缘异常"], ["车主张三火 花 塞失火", "火 花 塞失火"],
+  ]) {
+    const { scrubbed } = scrubPiiText(text);
+    assert.equal(scrubbed, "[已脱敏]" + evidence, text);
+    assert.doesNotThrow(() => buildStage2UserPrompt({
+      ...promptBase, lineItems: [line], diagnosticContext: { diagnosticNotes: [scrubbed] },
+    }));
+    assert.ok(applySafetyGuardrail({ ...proposedCut, rawName: scrubbed },
+      { hasAbnormalSymptom: true }).triggered);
   }
 });
 
@@ -271,6 +445,37 @@ test("fabricated prose citations are removed even when absent from lawCodes", ()
   assert.doesNotMatch(JSON.stringify(result.item), /汽车消费保护法|99999|88条|伪造法/);
 });
 
+test("citation validation rejects entire unlisted articles, titles and standards", () => {
+  for (const code of [
+    realCode + "第二款", realCode + "之二第3款第4项", "第九条第一款第二项", "《汽车消费保护法》",
+    "GB 99999-2025", "GB/T 18344-2099", "GB／Z 1234.2—2024", "JT/T 123-2020", "QC/T 9999",
+    "DB11/T 1234-2024", "DB 12345-2024", "DB31 123-2024", realCode + "第三款第（一）项",
+  ]) {
+    const result = sanitizeAuditLawCitations({
+      ...proposedCut, lawCodes: [], citationNote: "依据" + code + "核实",
+    });
+    assert.deepEqual(result.strippedCodes, [code]);
+    assert.equal(result.item.citationNote, "依据[未核实引用已移除]核实");
+  }
+  const citationNote = realCode + "、GB/T 18344，参见随车《保养手册》";
+  const valid = sanitizeAuditLawCitations({ ...proposedCut, lawCodes: [], citationNote });
+  assert.equal(valid.item.citationNote, citationNote);
+  assert.deepEqual(valid.strippedCodes, []);
+});
+
+test("free text rejects full citations and literal rejected IDs while keeping verified references", () => {
+  const valid = [...getRegulationsKB().whitelistLawCodes, "《保养手册》"].join("、");
+  assert.equal(sanitizeLawCitationsInText(valid), valid);
+  for (const code of ["GB 12345-2024", "JT/T 123-2024", "QC/T 123", "DB44/T 123-2024", realCode + "第三款"]) {
+    assert.equal(sanitizeLawCitationsInText("见" + code + "。"), "见[未核实引用已移除]。");
+  }
+  const rejected = "FAKE.ACT(1)";
+  assert.equal(sanitizeLawCitationsInText(rejected + "及" + rejected, [rejected, ""]),
+    "[未核实引用已移除]及[未核实引用已移除]");
+  const result = sanitizeAuditLawCitations({ ...proposedCut, lawCodes: [rejected], plainReason: "依据" + rejected });
+  assert.equal(result.item.plainReason, "依据[未核实引用已移除]");
+});
+
 test("confidence uses inclusive OCR boundaries, evidence counts and vehicle completeness", () => {
   for (const [ocrConfidence, matchedBenchmark, liveSearchCount, hasCompleteVehicleContext, expected] of [
     [0.85, true, 0, true, "high"], [0.85, false, 2, true, "high"],
@@ -299,8 +504,28 @@ test("sum check tolerates one cent and handles missing printed totals", () => {
   assert.equal(computeSumCheck(rows, null).sumMismatch, false);
 });
 
+test("repeated decimal prices preserve the exact one-cent tolerance", () => {
+  const rows = Array.from({ length: 9 }, () => ({ quotedPrice: 48.90 }));
+  assert.deepEqual(computeSumCheck(rows, 440.11), {
+    extractedTotal: 440.10, printedTotal: 440.11, sumMismatch: false,
+  });
+  assert.equal(computeSumCheck(rows, 440.12).sumMismatch, true);
+  assert.equal(computeSumCheck(rows, 440.09).sumMismatch, false);
+  assert.equal(computeSumCheck(rows, 440.08).sumMismatch, true);
+});
+
 test("sum mismatches above one cent are not rounded down to a pass", () => {
   assert.equal(computeSumCheck([{ quotedPrice: 500 }], 500.011).sumMismatch, true);
+});
+
+test("six equal prices tolerate exactly one cent in either direction", () => {
+  const rows = Array.from({ length: 6 }, () => ({ quotedPrice: 12.82 }));
+  assert.deepEqual(computeSumCheck(rows, 76.93), { extractedTotal: 76.92, printedTotal: 76.93, sumMismatch: false });
+  assert.equal(computeSumCheck(rows, 76.91).sumMismatch, false);
+  assert.equal(computeSumCheck(rows, 76.94).sumMismatch, true);
+  assert.equal(computeSumCheck(rows, 76.9300001).sumMismatch, true);
+  assert.equal(computeSumCheck([{ quotedPrice: 1e-7 }], 0.0100001).sumMismatch, false);
+  assert.equal(computeSumCheck([{ quotedPrice: 1e-7 }], 0.0100002).sumMismatch, true);
 });
 
 for (const [key, totalQuoted, rawCut, storePay, min, max] of [

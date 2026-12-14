@@ -32,21 +32,41 @@ const aliases = benchmarks.items.flatMap(item =>
 ).sort((a, b) => b.name.length - a.name.length);
 
 const keywords: Record<string, RegExp> = {
-  throttle_clean: /节气门.*(?:雾化|清洗|清洁|除碳|除胶)/,
-  engine_carbon_clean: /(?:缸内|燃烧室|发动机|引擎|进气道|油路).*(?:spa|除碳|除积碳|积碳清洗)/,
-  engine_internal_flush: /(?:发动机|引擎)(?:内部|润滑系统)?(?:深度)?(?:清洗|清洁|冲洗)/,
-  ev_deep_diagnostic: /三电.*(?:高压|深度|高级).*(?:调试|检测|诊断)/,
-  ac_deodorize: /(?:空调|蒸发箱).*(?:除味|杀菌|消毒)/,
-  catalytic_clean: /三元催化.*(?:清洗|清洁|养护)/,
-  fuel_additive: /燃油添加剂/,
-  cabin_filter: /空调滤/,
-  coolant: /冷却液/,
+  throttle_clean: /节气门.*(?:雾化|清洗|清洁|除碳|除胶)$/,
+  engine_carbon_clean: /(?:缸内|燃烧室|发动机|引擎|进气道|油路).*(?:spa|除碳|除积碳|积碳清洗)$/,
+  engine_internal_flush: /(?:发动机|引擎)(?:内部|润滑系统)?(?:深度)?(?:清洗|清洁|冲洗)$/,
+  ev_deep_diagnostic: /三电.*(?:高压|深度|高级).*(?:调试|检测|诊断)$/,
+  ac_deodorize: /(?:空调|蒸发箱).*(?:除味|杀菌|消毒)$/,
+  catalytic_clean: /三元催化.*(?:清洗|清洁|养护)$/,
+  fuel_additive: /燃油添加剂$/,
+  cabin_filter: /空调滤$/,
+  coolant: /冷却液$/,
 };
+
+// A part may be followed by service, quantity or labor details. Other
+// suffixes can change its identity (e.g. 变速箱油底壳).
+const serviceSuffix = /(?:更换|置换|换新|加注|补充|(?:基础)?保养|服务|套餐|套装|全套|(?:含(?:更换)?)?工时费?|[一二三四五六七八九十\d]+(?:支|个|片|套|瓶|升|l))+$/;
+const partNumberSuffix = /(?:oem|件号|料号)?\d{8,13}$/;
+// Component descriptions often include the fluid or service they support.
+const separateComponent = new RegExp([
+  /传感器|感应器|探头|泵|阀|软管|胶管|水管|油管|管路(?!臭氧杀菌)/.source,
+  /模块|控制器|开关|继电器|线束|线缆|插头|接头|底座|壳体|外壳|底壳|储液罐|盖板|总成|套筒/.source,
+  /sensor|pump|valve|hose|module|switch|relay|harness/.source,
+].join("|"));
 
 export function matchBenchmarkItem(rawName: string, vehicleTier: VehicleTier): BenchmarkMatchResult {
   const name = normalize(rawName);
-  const alias = aliases.find(entry => name.includes(entry.name));
-  const item = alias?.item ?? benchmarks.items.find(row => keywords[row.standardId]?.test(name));
+  const base = name.replace(serviceSuffix, "").replace(partNumberSuffix, "");
+  // Cleaning can decorate an alias (深度 SPA 清洁) or be essential to a
+  // keyword match (发动机深度清洗). Keep it for the latter.
+  const aliasBase = base.replace(/清[洁洗]$/, "");
+  const alias = aliases.find(entry =>
+    name.endsWith(entry.name) || base.endsWith(entry.name) || aliasBase.endsWith(entry.name)
+  );
+  if (alias?.name !== name && separateComponent.test(name)) {
+    return { matched: false, matchType: "none" };
+  }
+  const item = alias?.item ?? benchmarks.items.find(row => keywords[row.standardId]?.test(base));
   const powertrain = vehicleTier === "new_energy_ev" ? "ev" : "ice";
   if (!item?.applicablePowertrains.includes(powertrain)) {
     return { matched: false, matchType: "none" };

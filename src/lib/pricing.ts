@@ -4,15 +4,27 @@ function cents(amount: number): number {
   return Math.round(amount * 100);
 }
 
+// Preserve every decimal place supplied by OCR, including exponent notation.
+function decimal(amount: number) {
+  const [mantissa, exponent = "0"] = String(amount).split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  return { coefficient: BigInt(whole + fraction), places: fraction.length - Number(exponent) };
+}
+
 export function computeSumCheck(
   lineItems: ReadonlyArray<{ quotedPrice: number }>, printedTotal: number | null = null,
 ) {
-  const total = lineItems.reduce((sum, item) => sum + item.quotedPrice, 0);
-  const tolerance = 0.01 + Number.EPSILON * Math.max(1, Math.abs(total));
+  const rows = lineItems.map(item => decimal(item.quotedPrice));
+  const printed = decimal(printedTotal ?? 0);
+  const scale = rows.reduce((max, row) => Math.max(max, row.places), Math.max(2, printed.places));
+  const units = (value: ReturnType<typeof decimal>) => value.coefficient * 10n ** BigInt(scale - value.places);
+  const cent = 10n ** BigInt(scale - 2);
+  const total = rows.reduce((sum, row) => sum + units(row), 0n);
+  const difference = total - units(printed);
   return {
-    extractedTotal: cents(total) / 100,
+    extractedTotal: Number((total + cent / 2n) / cent) / 100,
     printedTotal,
-    sumMismatch: printedTotal !== null && Math.abs(total - printedTotal) > tolerance,
+    sumMismatch: printedTotal !== null && (difference > cent || difference < -cent),
   };
 }
 
