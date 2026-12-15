@@ -651,7 +651,7 @@ test("installed SDK uses Chat Completions for gateways and accounts for both cal
   const { stage2 } = await completed(await POST(request(body, { "x-real-ip": "192.0.2.3" })));
   assert.deepEqual(urls, [
     "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-    "https://api.deepseek.com/v1/chat/completions",
+    "https://api.deepseek.com/chat/completions",
   ]);
   assert.equal(stage2.telemetry.inputTokens, 64);
   assert.equal(stage2.telemetry.outputTokens, 32);

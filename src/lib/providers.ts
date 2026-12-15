@@ -45,7 +45,7 @@ function settings(stage: Stage, override: Override) {
     google: process.env.GOOGLE_GENERATIVE_AI_BASE_URL?.trim() || undefined,
     openrouter: process.env.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1",
     openai: process.env.OPENAI_BASE_URL?.trim() || undefined,
-    deepseek: process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com/v1",
+    deepseek: process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com",
     dashscope: process.env.DASHSCOPE_BASE_URL?.trim() || "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "openai-compatible": process.env.OPENAI_BASE_URL?.trim(),
   }[provider];
