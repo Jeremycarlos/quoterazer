@@ -474,13 +474,35 @@ export interface AuditDeps {
   gitSha?: string;
 }
 
+function secretsEqual(expected: string | undefined, supplied: string | null | undefined) {
+  const secret = expected?.trim();
+  if (!secret || !supplied) return false;
+  const a = Buffer.from(secret), b = Buffer.from(supplied);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function hasEvalSecret(headers: Headers) {
+  return secretsEqual(process.env.QUOTERAZOR_EVAL_SECRET, headers.get("x-eval-secret"));
+}
+
 function allowsModelOverride(headers: Headers) {
   if (process.env.QUOTERAZOR_ALLOW_MODEL_OVERRIDE === "1") return true;
-  const expected = process.env.QUOTERAZOR_EVAL_SECRET;
-  const supplied = headers.get("x-eval-secret");
-  if (!expected?.trim() || !supplied) return false;
-  const a = Buffer.from(expected), b = Buffer.from(supplied);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return hasEvalSecret(headers);
+}
+
+function decodePasscode(raw: string | null) {
+  if (!raw) return "";
+  try {
+    return decodeURIComponent(raw).trim();
+  } catch {
+    return raw.trim();
+  }
+}
+
+function passesDemoGate(headers: Headers) {
+  const passcode = process.env.QUOTERAZOR_DEMO_PASSCODE?.trim();
+  if (!passcode) return true;
+  return hasEvalSecret(headers) || secretsEqual(passcode, decodePasscode(headers.get("x-demo-passcode")));
 }
 
 function overrides(headers: Headers, body: AuditRequest["modelOverride"]) {
@@ -529,6 +551,16 @@ export async function handleAuditRequest(request: Request, deps: AuditDeps = {})
   const { allowed, retryAfterSec } = (deps.engineDeps?.rateLimit ?? defaultEngine.rateLimit)(ip);
   if (!allowed) return Response.json({ code: "RATE_LIMITED", message: "请求过于频繁，请稍后重试。" },
     { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
+  if (!passesDemoGate(request.headers)) {
+    return Response.json(
+      {
+        code: "PASSCODE_REQUIRED",
+        message: "当前为作品集演示模式，请输入简历所附体验口令开启真实审单，或直接体验内置样单。",
+        fallback: "/api/audit/sample",
+      },
+      { status: 401 },
+    );
+  }
   const allowOverride = allowsModelOverride(request.headers);
   const body = await readBody(request, allowOverride, deadline);
   if (body instanceof Response) return body;

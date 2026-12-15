@@ -41,6 +41,7 @@ curl -NsS 'http://localhost:3000/api/audit/sample?key=corolla&fast=1'
 | `GOOGLE_GENERATIVE_AI_API_KEY`、`OPENROUTER_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY` | 只填所选供应商的 Key。对应 `google`、`openrouter`、`openai`、`deepseek`、`dashscope` |
 | `OPENAI_BASE_URL` | 使用 `openai-compatible` 时必填，配合 `OPENAI_API_KEY`。也可覆盖 `openai` 的端点 |
 | `TAVILY_API_KEY` | 可选。提供后启用按需联网核价，缺省时走降级路径 |
+| `QUOTERAZOR_DEMO_PASSCODE` | 可选。公网作品集演示防刷口令：配置后 3 份内置样单继续免费免口令开放，真实审单（`POST /api/audit`）需在前端输入匹配口令才放行 |
 | `QUOTERAZOR_ALLOW_MODEL_OVERRIDE` | 可选。设为 `1` 后允许该实例上的所有请求覆盖模型，仅用于隔离的本地评测 |
 | `QUOTERAZOR_EVAL_SECRET` | 可选。服务端与 Python 评测进程配置同一私密值，CLI 随请求发送 `x-eval-secret` |
 
@@ -49,7 +50,7 @@ curl -NsS 'http://localhost:3000/api/audit/sample?key=corolla&fast=1'
 ## Vercel 部署
 
 1. 在 Vercel 选择 **Add New → Project**，导入 Git 仓库。根目录选项目根目录，框架选 Next.js，构建使用 `npm run build`，Node.js 可选 24.x。点击 **Deploy** 即可发布无 Key 样单。Python 只用于本地 Eval。[Git 导入部署](https://vercel.com/docs/git) · [Node.js 运行时](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)
-2. 启用真实审单时，在目标环境填写供应商变量后重新部署。公网保留默认的模型覆盖限制，将 `QUOTERAZOR_ALLOW_MODEL_OVERRIDE` 留空。需限制整站访问时可使用 Deployment Protection。[部署保护](https://vercel.com/docs/deployment-protection) · [环境变量](https://vercel.com/docs/environment-variables)
+2. 启用真实审单时，在目标环境填写供应商变量后重新部署。公网演示建议同时配置 `QUOTERAZOR_DEMO_PASSCODE`（例如写在简历里的体验口令）：内置 3 份样单继续免口令开放，真实审单需输入口令才调用付费模型，避免公开链接被刷账单；同时保留默认的模型覆盖限制，将 `QUOTERAZOR_ALLOW_MODEL_OVERRIDE` 留空。需限制整站访问时可使用 Deployment Protection。[部署保护](https://vercel.com/docs/deployment-protection) · [环境变量](https://vercel.com/docs/environment-variables)
 3. `src/app/api/audit/route.ts` 已声明 `maxDuration = 60`。Vercel 上真实审单的整次 Function 调用最多 60 秒，包含 SSE 等待。可在项目 **Settings → Functions** 查看运行时配置。[Vercel Function 时长](https://vercel.com/docs/functions/configuring-functions/duration)
 
 应用采用零数据库的「阅后即焚」设计。服务端在请求内处理图片，SSE 使用 `no-store`，最近审单保存在页面内存。上传图会发给 Stage 1 供应商，敏感内容可在上传前先遮盖。供应商的数据留存按各自服务条款执行。真实审单路由按 IP 在**单实例内**滑动限流（5 次/60 秒，超限返回 429 和 `Retry-After`）。Vercel 多实例各自计数，需要全局额度时应在入口使用共享限流。

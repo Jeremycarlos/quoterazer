@@ -11,6 +11,9 @@ import { Segments, SheetFrame, type SheetProps } from "./UtilitySheets";
 export interface CaptureSheetProps extends SheetProps {
   source?: CaptureSource;
   sampleKey?: AuditSampleKey;
+  passcodeRequired?: boolean;
+  demoPasscode?: string;
+  onDemoPasscodeChange?: (value: string) => void;
   onSubmitPages: (pages: PreparedPage[]) => void | Promise<void>;
   onTrySample: (key: AuditSampleKey) => void;
 }
@@ -48,7 +51,10 @@ export function CaptureSheet({ source = "camera", ...props }: CaptureSheetProps)
   </SheetFrame>;
 }
 
-function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySample, onClose }: CaptureSheetProps) {
+function CaptureContent({
+  source, sampleKey = "corolla", passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange,
+  onSubmitPages, onTrySample, onClose,
+}: CaptureSheetProps) {
   const [mode, setMode] = useState<Mode>("single");
   const [pages, setPages] = useState<PreparedPage[]>([]);
   const [activeId, setActiveId] = useState<string>();
@@ -267,8 +273,15 @@ function CaptureContent({ source, sampleKey = "corolla", onSubmitPages, onTrySam
       {mode === "multi" && !isDocument ? "可连续拍摄工时单和配件单，最多合并 3 页。" : "长边压缩至 1440px 以内，每页小于 400 KB。"}
       {active && " 在预览上连续滑动可遮蔽车牌和手机号，涂抹在本地完成。"}
     </p>
+    {passcodeRequired && <label className="mt-2.5 block text-[11px] text-[var(--ink-2)]">
+      <span>真实审单体验口令（体验下方内置样单免口令）</span>
+      <input type="password" autoComplete="off" value={demoPasscode} disabled={busy !== null}
+        placeholder="输入简历所附体验口令"
+        onChange={event => onDemoPasscodeChange?.(event.target.value)}
+        className="mt-1 w-full rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--brand)]" />
+    </label>}
     {error && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">{error}</p>}
-    <button type="button" className="ms-primary-btn" disabled={!pages.length || busy !== null}
+    <button type="button" className="ms-primary-btn" disabled={!pages.length || busy !== null || (passcodeRequired && !demoPasscode.trim())}
       onClick={submit}>{busy === "submitting" ? "正在合成隐私涂抹…" : "开始 AI 审计"}</button>
     <div className="mt-3 flex flex-wrap items-center gap-2">
       <select aria-label="选择体验样单" className="icon-pill-btn" value={picker} disabled={busy !== null}

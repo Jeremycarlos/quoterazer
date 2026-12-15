@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import { test, afterEach } from "node:test";
+import { test, beforeEach, afterEach } from "node:test";
 import { SAMPLE_META, SAMPLES } from "../../../data/samples.ts";
 import { POST } from "../../app/api/audit/route.ts";
 import { GET as getSample, POST as postSample } from "../../app/api/audit/sample/route.ts";
@@ -16,6 +16,10 @@ import { runStage1Vision } from "../stage1-vision.ts";
 import { createRateLimiter, defaultEngine, handleAuditRequest, type AuditDeps } from "../stage2-audit.ts";
 
 const env = process.env;
+beforeEach(() => {
+  process.env = { ...env };
+  delete process.env.QUOTERAZOR_DEMO_PASSCODE;
+});
 afterEach(() => { process.env = env; });
 function isolatedEnv(settings: Record<string, string> = {}) {
   process.env = { ...env };
@@ -922,4 +926,37 @@ test("Stage 1 downgrades boxConfidence when distinct rows severely overlap on th
   assert.ok(stage1.lineItems[0].boxConfidence < 0.6);
   assert.ok(stage1.lineItems[1].boxConfidence < 0.6);
   assert.equal(stage1.lineItems[2].boxConfidence, 0.96);
+});
+
+test("optional demo passcode gates live audit before body parsing while keeping samples open", async () => {
+  isolatedEnv({ QUOTERAZOR_DEMO_PASSCODE: "体验2026", QUOTERAZOR_EVAL_SECRET: "eval-secret" });
+  let modelCalls = 0;
+  const deps = mocks();
+  deps.stage1GenerateObjectImpl = async () => { modelCalls++; return { object: SAMPLES.corolla.stage1 }; };
+
+  // Sample route stays open with no passcode.
+  const sampleRes = await postSample(new Request("http://localhost/api/audit/sample", {
+    method: "POST", body: JSON.stringify({ sampleKey: "corolla", fast: true }),
+  }));
+  assert.equal(sampleRes.status, 200);
+
+  // Missing or wrong passcode returns 401 before body parsing or model invocation.
+  const deniedHeaders: Record<string, string>[] = [{}, { "x-demo-passcode": "wrong" }];
+  for (const headers of deniedHeaders) {
+    const denied = await handleAuditRequest(request("{not-json", headers), deps);
+    assert.equal(denied.status, 401);
+    assert.equal((await denied.json()).code, "PASSCODE_REQUIRED");
+  }
+  assert.equal(modelCalls, 0);
+
+  // URI-encoded non-Latin passcode or eval secret proceeds normally.
+  await completed(await handleAuditRequest(request(body, { "x-demo-passcode": encodeURIComponent("体验2026") }), deps));
+  await completed(await handleAuditRequest(request(body, { "x-eval-secret": "eval-secret" }), deps));
+  assert.equal(modelCalls, 2);
+
+  // Brute-force attempts still hit the 5/60s per-IP sliding rate limit.
+  const fifth = await handleAuditRequest(request(body, { "x-demo-passcode": "bad-5" }), deps);
+  assert.equal(fifth.status, 401);
+  const sixth = await handleAuditRequest(request(body, { "x-demo-passcode": "bad-6" }), deps);
+  assert.equal(sixth.status, 429);
 });

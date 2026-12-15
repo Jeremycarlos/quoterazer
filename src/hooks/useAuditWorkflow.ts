@@ -26,6 +26,7 @@ interface Scan {
   auditedItems?: AuditedItem[];
   rejection?: string;
   error?: string;
+  passcodeError?: boolean;
 }
 
 interface Quote {
@@ -107,6 +108,7 @@ export function useAuditWorkflow() {
   const [shareOpen, setShareOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
+  const [demoPasscode, setDemoPasscode] = useState("");
   const request = useRef<AbortController | null>(null);
   const auditSequence = useRef(0);
   const toastSequence = useRef(0);
@@ -204,10 +206,10 @@ export function useAuditWorkflow() {
     if ("pages" in source) setScan({ pages, step: 1, fast });
 
     function post(path: string, body: AuditRequest | { sampleKey: AuditSampleKey; fast: boolean }) {
-      return fetch(path, {
-        method: "POST", headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-        body: JSON.stringify(body), signal,
-      });
+      const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
+      const passcode = demoPasscode.trim();
+      if (path === "/api/audit" && passcode) headers["x-demo-passcode"] = encodeURIComponent(passcode);
+      return fetch(path, { method: "POST", headers, body: JSON.stringify(body), signal });
     }
 
     function replay(key: AuditSampleKey) {
@@ -218,8 +220,8 @@ export function useAuditWorkflow() {
       return post("/api/audit/sample", { sampleKey: key, fast });
     }
 
-    function fail(message: string) {
-      setScan({ pages, step: 1, fast, error: message });
+    function fail(message: string, passcodeError = false) {
+      setScan({ pages, step: 1, fast, error: message, passcodeError });
       showToast(message);
     }
 
@@ -243,7 +245,8 @@ export function useAuditWorkflow() {
           response = await replay(sampleByTier[vehicle.vehicleTier]);
           continue;
         }
-        fail(typeof error?.message === "string" && error.message ? error.message : "审单服务暂不可用，请稍后重试。");
+        const isPasscodeError = response.status === 401 && error?.code === "PASSCODE_REQUIRED";
+        fail(typeof error?.message === "string" && error.message ? error.message : "审单服务暂不可用，请稍后重试。", isPasscodeError);
         return;
       }
       if (signal.aborted) return;
@@ -320,7 +323,8 @@ export function useAuditWorkflow() {
     theme, setTheme, screen, vehicleContext, vehicleConfirmed, saveVehicle, sampleKey, auditId,
     scanStep: scan?.step ?? (quote ? 3 : 1), stage1Preview: scan?.stage1 ?? activeResult?.stage1,
     scanAuditedItems: scan?.auditedItems,
-    shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, fast: scan?.fast,
+    shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, scanPasscodeError: Boolean(scan?.passcodeError), fast: scan?.fast,
+    demoPasscode, setDemoPasscode,
     activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle,
     isSampleFallback: activeResult?.isSampleFallback ?? false,
     fallbackMode, setFallbackMode, suspectItemId: mismatch?.suspectItemId,
