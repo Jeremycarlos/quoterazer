@@ -20,7 +20,7 @@ afterEach(() => { process.env = env; });
 function isolatedEnv(settings: Record<string, string> = {}) {
   process.env = { ...env };
   for (const name of Object.keys(process.env)) {
-    if (/^(QUOTERAZOR_|OPENAI_BASE_URL)|_API_KEY$/.test(name)) delete process.env[name];
+    if (/^QUOTERAZOR_|_(?:API_KEY|BASE_URL)$/.test(name)) delete process.env[name];
   }
   Object.assign(process.env, settings);
 }
@@ -659,6 +659,32 @@ test("installed SDK uses Chat Completions for gateways and accounts for both cal
   assert.equal(JSON.parse(payloads[1]).response_format.type, "json_object");
   assert.doesNotMatch(payloads[1], /aW1hZ2U=|image_url/);
   assert.doesNotMatch(JSON.stringify(stage2), /placeholder/);
+});
+
+test("per-provider custom base URLs route Stage 1 and Stage 2 independently and reject invalid URLs", async t => {
+  isolatedEnv({
+    DASHSCOPE_API_KEY: "ds-key",
+    DASHSCOPE_BASE_URL: "https://coding.dashscope.example/v1",
+    DEEPSEEK_API_KEY: "dk-key",
+    DEEPSEEK_BASE_URL: "https://relay.deepseek.example/v1",
+  });
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    urls.push(String(url));
+    const obj = urls.length === 1 ? SAMPLES.corolla.stage1 : SAMPLES.corolla.stage2;
+    return Response.json({
+      id: "test", created: 1, model: JSON.parse(String(init.body)).model,
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify(obj) } }],
+      usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+    });
+  });
+  await completed(await POST(request(body, { "x-real-ip": "192.0.2.33" })));
+  assert.deepEqual(urls, [
+    "https://coding.dashscope.example/v1/chat/completions",
+    "https://relay.deepseek.example/v1/chat/completions",
+  ]);
+  process.env.DEEPSEEK_BASE_URL = "ftp://invalid.example/v1";
+  assert.equal(hasConfiguredModelKeys(), false);
 });
 
 test("native Gemini receives image data only for vision and a structured decision schema for Stage 2", async t => {

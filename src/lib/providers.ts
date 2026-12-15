@@ -42,14 +42,22 @@ function settings(stage: Stage, override: Override) {
   if (!apiKey || !/^[a-zA-Z0-9][\w.:/-]{0,199}$/.test(modelId) ||
       modelId.includes("..") || (provider === "google" && modelId.includes("/"))) return;
   const baseURL = {
-    google: undefined,
-    openrouter: "https://openrouter.ai/api/v1",
+    google: process.env.GOOGLE_GENERATIVE_AI_BASE_URL?.trim() || undefined,
+    openrouter: process.env.OPENROUTER_BASE_URL?.trim() || "https://openrouter.ai/api/v1",
     openai: process.env.OPENAI_BASE_URL?.trim() || undefined,
-    deepseek: "https://api.deepseek.com/v1",
-    dashscope: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    deepseek: process.env.DEEPSEEK_BASE_URL?.trim() || "https://api.deepseek.com/v1",
+    dashscope: process.env.DASHSCOPE_BASE_URL?.trim() || "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "openai-compatible": process.env.OPENAI_BASE_URL?.trim(),
   }[provider];
   if (provider === "openai-compatible" && !baseURL) return;
+  if (baseURL) {
+    try {
+      const parsed = new URL(baseURL);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return;
+    } catch {
+      return;
+    }
+  }
   return { apiKey, baseURL, provider, modelId };
 }
 
@@ -62,7 +70,7 @@ function resolve(stage: Stage, override: Override): ResolvedModel {
   if (!config) throw new Error("未配置有效的审单模型或密钥");
   const { apiKey, baseURL, provider, modelId } = config;
   const model = provider === "google"
-    ? createGoogleGenerativeAI({ apiKey })(modelId)
+    ? createGoogleGenerativeAI({ apiKey, ...(baseURL ? { baseURL } : {}) })(modelId)
     : wrapLanguageModel({
         model: createOpenAI({ apiKey, baseURL }).chat(modelId),
         // Retain the SDK's Zod validation but use json_object on the wire.
