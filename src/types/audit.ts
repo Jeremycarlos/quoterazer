@@ -356,7 +356,7 @@ const impliedDamage = new RegExp([
 // Resolve explicit negatives such as "未发现发动机故障码" before looking
 // for a positive warning, so the embedded word 故障 does not reverse the result.
 const negatedAnomaly = new RegExp(
-  /(?:无|未(?:见|发现|报)[^、]{0,12}?)/.source + "(?:异常|故障|报警|" + damageFinding + ")", "g",
+  /(?:无|未(?:见|发现|报)[^、]{0,12}?)/.source + "(?:异常|故障|报警|告警|异响|抖动|" + damageFinding + ")", "g",
 );
 
 function diagnosticVariants(text: string): string[] {

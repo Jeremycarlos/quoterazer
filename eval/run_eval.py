@@ -224,6 +224,20 @@ def _response_versions(result):
     return pair
 
 
+def _check_live_models(result, headers):
+    telemetry = result["stage2"]["telemetry"]
+    for stage in ("stage1", "stage2"):
+        provider = headers.get(f"x-{stage}-provider")
+        model = headers.get(f"x-{stage}-model")
+        if not (provider or model):
+            continue
+        actual_provider, _, actual_model = telemetry[f"{stage}Model"].partition("/")
+        if (not actual_provider or not actual_model or (provider and provider != actual_provider)
+                or (model and model != actual_model)):
+            raise ValueError(f"{stage} model override mismatch. Configure QUOTERAZOR_ALLOW_MODEL_OVERRIDE=1 "
+                             "on the server or set QUOTERAZOR_EVAL_SECRET on both sides.")
+
+
 def live_result(args, case, meta, headers, *, sleeper=None):
     body = request_payload(case)
     if secret := os.getenv("QUOTERAZOR_EVAL_SECRET"):
@@ -233,12 +247,14 @@ def live_result(args, case, meta, headers, *, sleeper=None):
     if cached is not None:
         result = cached["result"]
         validate_audit_schema(result)
+        _check_live_models(result, headers)
         if _response_versions(result) == (meta["prompt_version"], meta["kb_version"]):
             return result, True, True, cached["timing"]
     result, timing = _post_audit(args.api_url, headers, body, sleeper if sleeper is not None else time.sleep)
     schema_ok = _live_schema_valid(result)
     if result["isSampleFallback"]:
         raise ValueError("live endpoint returned a sample")
+    _check_live_models(result, headers)
     remote = _response_versions(result)
     if (path and schema_ok and remote == (meta["prompt_version"], meta["kb_version"])
             and pii_scrub_pass(result, case, full_payload=True)):

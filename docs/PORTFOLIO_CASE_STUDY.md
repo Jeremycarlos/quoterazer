@@ -81,7 +81,7 @@
 | L3 引用忠实度 | 1.000 | 0.303 |
 | L3 确定性话术 Rubric | 5.00 | 5.00 |
 
-注入后 F1 仍达标，安全、隐私和引用各自足以使门禁失败。离线 L4 的 0 是回放占位，模型延迟和账单待测。Phase 3 报告记录 TS 78/78、Python 107/107；Phase 4 全量安全/质量审查修复后复跑 **TS 97/97、Python 113/113**，数据契约与 JPEG 解码 15/15，三个安全负样本全部命中护栏。[离线基线](../eval/reports/dry_run_baseline.md) · [对抗回归](../eval/reports/adversarial_regression_check.md) · [基准报告](../eval/reports/benchmark_report.md)
+注入后 F1 仍达标，安全、隐私和引用各自足以使门禁失败。离线 L4 的 0 是回放占位，模型延迟和账单待测。Phase 3 报告记录 TS 78/78、Python 107/107；Phase 4 双轮安全/质量审查闭环修复后复跑 **TS 104/104、Python 117/117**，数据契约与 JPEG 解码 15/15，三个安全负样本全部命中护栏。[离线基线](../eval/reports/dry_run_baseline.md) · [对抗回归](../eval/reports/adversarial_regression_check.md) · [基准报告](../eval/reports/benchmark_report.md)
 
 **【待 `--live` 实测/商业验证假设】模型选型。** 固定图片、Prompt、知识库和搜索设置，先固定视觉模型比较推理，再固定推理比较视觉，最后交叉复核。视觉侧优先看歪斜和手写子集的 OCR、BBox 与隐私框召回；推理侧优先看安全否决、F1、引用和话术；通过硬门槛后再比较 L4 延迟和实际账单。项目规划候选组为 Stage 1（`Gemini 2.5 Flash` / `Qwen-VL-Max` / `GPT-4o-mini`）× Stage 2（`DeepSeek-V3` / `Gemini 2.5 Flash` / `Qwen-Plus`）。配置 `.env.local` 后可用 README 的矩阵命令建立可比较的 `--live` 基线（首跑加 `--no-cache`），每个失败 `caseId` 按层级归因迭代。[矩阵命令](../README.md#测试与评测)
 

@@ -2,9 +2,13 @@ import type { AuditRequest, Stage1Output } from "../types/audit.ts";
 import { computeSumCheck } from "./pricing.ts";
 import { scrubText } from "./search-tool.ts";
 
-export function reportVehicle(context: AuditRequest["vehicleContext"] | undefined, meta: Stage1Output["detectedMeta"]) {
+export function reportVehicle(
+  context: AuditRequest["vehicleContext"] | undefined, meta: Stage1Output["detectedMeta"],
+  mode: "report" | "livePoster" = "report",
+) {
   return {
-    model: scrubText(context?.vehicleModelHint?.trim() || meta.vehicleModelHint || "", false) || "车辆维保",
+    model: mode === "livePoster" ? "实拍脱敏维保单" :
+      scrubText(context?.vehicleModelHint?.trim() || meta.vehicleModelHint || "", false) || "车辆维保",
     mileageKm: context?.mileageKm ?? meta.mileageKm,
     vehicleAgeYears: context?.vehicleAgeYears ?? meta.vehicleAgeYears,
   };

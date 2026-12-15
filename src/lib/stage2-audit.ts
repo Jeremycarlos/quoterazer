@@ -3,7 +3,7 @@ import { z } from "zod/v4";
 import { buildStage2UserPrompt, PROMPT_VERSION, STAGE2_SYSTEM_PROMPT, type Stage2PromptInput } from "../prompts/stage2.ts";
 import {
   AgentTraceSchema, AuditRequestSchema, AuditedItemSchema, FinalAuditResultSchema, Stage2OutputSchema,
-  SAFETY_CRITICAL_STANDARD_IDS, SCHEMA_VERSION, isSafetyCriticalRawName,
+  SAFETY_CRITICAL_STANDARD_IDS, SCHEMA_VERSION, diagnosticNotesAffectItem, isSafetyCriticalRawName,
   type AgentTrace, type AgentTraceEvent, type AuditRequest, type AuditStreamEvent, type AuditedItem,
   type Stage1Output,
 } from "../types/audit.ts";
@@ -20,6 +20,32 @@ import { scrubText, searchMaintenancePrice, type SearchResult } from "./search-t
 import { EmptyQuoteError, runStage1Vision, validImageUrl, type VisionResult } from "./stage1-vision.ts";
 
 const MAX_LIVE_SEARCH_ITEMS = 8;
+const LIVE_BUDGET_MS = 55_000;
+const MODEL_BUDGET_MS = 25_000;
+const SEARCH_BUDGET_MS = 5_000;
+
+// Abort the work, not the SSE stream. Bound the wait even if a provider ignores cancellation.
+async function beforeDeadline<T>(
+  deadline: number, parent: AbortSignal | undefined, run: (signal: AbortSignal, timeoutMs: number) => Promise<T>,
+) {
+  parent?.throwIfAborted();
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error("审单超时");
+  const timeout = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, timeout.signal]) : timeout.signal;
+  const timer = setTimeout(() => timeout.abort(), remaining);
+  try {
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    const result = await Promise.race([cancelled, run(signal, remaining)]);
+    if (Date.now() >= deadline) throw new Error("审单超时");
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const versions = { schemaVersion: SCHEMA_VERSION, promptVersion: PROMPT_VERSION, kbVersion: getBenchmarkKB().kbVersion };
 type Context = AuditRequest["vehicleContext"];
 
@@ -68,9 +94,11 @@ function protectAdvice(
   }
   // With a protected line present, allow cuts only when the target is explicit.
   // Treat each card as a unit: a reply can refer back to the advisor's question.
+  const cutAdvice = /删[除掉减]?|去掉|取消|(?:不|不用|不必|无需|不需要)(?:做|更?换)|(?:自行|自己)(?:处理|处置|更?换)|跳过|免做|省掉|砍掉?|划掉|移除|略过|放弃|skip|remove|cancel/g;
+  const negated = /(?:不要|不得|不能|严禁|禁止|不可|不许|不应|不建议|别|不)(?:直接|随意|擅自)?$/;
   function conflicts(advice: string) {
     const text = normalize(advice);
-    if (!/删|去掉|取消|(?:不|不用|不必|无需|不需要)(?:做|更?换)|(?:自行|自己)(?:处理|处置|更?换)|跳过|免做|省掉|砍|划掉|移除|略过|放弃|skip|remove|cancel/.test(text)) return false;
+    if (![...text.matchAll(cutAdvice)].some(match => !negated.test(text.slice(0, match.index)))) return false;
     return guardedNames.some(name => text.includes(name)) || isSafetyCriticalRawName(text) ||
       /安全项|全部|所有|这项|该项|这些/.test(text) || !optionalNames.some(name => text.includes(name));
   }
@@ -92,11 +120,8 @@ function searchEvidence(snippets: string[], { fairPriceMin, fairPriceMax }: Deci
       const min = Number(low), max = Number(high ?? low);
       if (min > 0 && Number.isFinite(max) && max >= min) amounts.push({ min, max });
     }
-    if (!amounts.length) return [];
-    const min = Math.min(...amounts.map(q => q.min)), max = Math.max(...amounts.map(q => q.max));
     // A labor price and a package total cannot be assigned to this row reliably.
-    if (amounts.length > 1 && max > min * 1.2) return [];
-    return [{ min, max }];
+    return amounts.length === 1 ? amounts : [];
   });
   const cluster = quotes.map(({ min }) => quotes.filter(q => q.min >= min && q.max <= min * 1.2))
     .sort((a, b) => b.length - a.length)[0] ?? [];
@@ -151,6 +176,9 @@ export function shortCircuitTrace(vision: VisionResult, stage1Model: string, sta
 
 interface AuditOptions {
   stage1: Stage1Output;
+  deadline?: number;
+  preRedactedSafetyIds?: Set<string>;
+  preRedactedUnattributedAlert?: boolean;
   vehicleContext: Context;
   model: ResolvedModel;
   vision?: Omit<VisionResult, "stage1">;
@@ -165,6 +193,8 @@ interface AuditOptions {
 
 export async function runStage2Audit({
   stage1, vehicleContext, model, searchImpl = searchMaintenancePrice, generateObjectImpl,
+  deadline = Date.now() + LIVE_BUDGET_MS,
+  preRedactedSafetyIds, preRedactedUnattributedAlert,
   engineDeps, gitSha, onGuardrails, signal, stage1Model,
   vision = { modelId: "unknown", latencyMs: 0, inputTokens: 0, outputTokens: 0, retries: 0 },
 }: AuditOptions) {
@@ -225,9 +255,11 @@ export async function runStage2Audit({
   trace.liveSearchTriggered = routed.length > 0;
   const liveSearchReason = routed.map(row => `${row.id} ${row.reason}`).join("。");
   record("search_router", routed.length ? "triggered" : "skipped", { itemIds, liveSearchReason });
+  const searchDeadline = Math.min(deadline, Date.now() + SEARCH_BUDGET_MS);
   const results = await Promise.all(routed.map(async (row): Promise<SearchResult> => {
     try {
-      return await searchImpl({ itemName: row.rawName, vehicleModelHint, vehicleTier, signal });
+      return await beforeDeadline(searchDeadline, signal, searchSignal =>
+        searchImpl({ itemName: row.rawName, vehicleModelHint, vehicleTier, signal: searchSignal }));
     } catch {
       return { snippets: [], degraded: true };
     }
@@ -255,8 +287,10 @@ export async function runStage2Audit({
     itemIds, liveSearchCalls, snippetCount: input.liveSearchSnippets.length,
   });
 
-  const { value, inputTokens, outputTokens } = await generateValidated(model, Stage2DecisionSchema,
-    { system: STAGE2_SYSTEM_PROMPT, prompt }, generateObjectImpl, undefined, signal);
+  const { value, inputTokens, outputTokens } = await beforeDeadline(
+    Math.min(deadline, Date.now() + MODEL_BUDGET_MS), signal, (auditSignal, timeoutMs) =>
+      generateValidated(model, Stage2DecisionSchema, { system: STAGE2_SYSTEM_PROMPT, prompt },
+        generateObjectImpl, timeoutMs, auditSignal));
   const rejected = new Set<string>();
   const byId = new Map(value.auditedItems.map(item => {
     const { validCodes, strippedCodes } = validateLawCodes(item.lawCodes.map(code => code.normalize("NFKC").trim()));
@@ -285,7 +319,8 @@ export async function runStage2Audit({
       itemId: line.id, seq, rawName, quotedPrice, matchedStandardId: match?.standardId,
       verdict: decision.verdict, defaultCheckedToCut: false, isSafetyRelated: !!decision.isSafetyRelated,
       // A reported symptom has no line ID. A model safety ID can add protection but cannot supply a price.
-      safetyGuardTriggered: context.hasAbnormalSymptom || !!match?.isSafetyCritical || !!decision.safetyGuardTriggered ||
+      safetyGuardTriggered: preRedactedSafetyIds?.has(line.id) || context.hasAbnormalSymptom ||
+        !!match?.isSafetyCritical || !!decision.safetyGuardTriggered ||
         SAFETY_CRITICAL_STANDARD_IDS.some(id => id === decision.matchedStandardId),
       shortTag: clean(decision.shortTag), plainReason: clean(decision.plainReason),
       symptomReason: decision.symptomReason && clean(decision.symptomReason),
@@ -300,7 +335,11 @@ export async function runStage2Audit({
       }),
     };
   });
-  const safetyContext = { hasAbnormalSymptom: context.hasAbnormalSymptom, hasFaultOrSafetyAlert, diagnosticNotes };
+  const safetyContext = {
+    hasAbnormalSymptom: context.hasAbnormalSymptom,
+    hasFaultOrSafetyAlert: preRedactedUnattributedAlert || hasFaultOrSafetyAlert,
+    diagnosticNotes: preRedactedUnattributedAlert ? undefined : diagnosticNotes,
+  };
   const auditedItems = engine.guardrails(candidates, safetyContext)
     .map(item => ({ ...item, isSafetyRelated: item.safetyGuardTriggered }));
   const rows = auditedItems.map((item, i) => ({
@@ -382,15 +421,19 @@ const limit = 3_670_016;
 const invalid = () => Response.json({ code: "INVALID_REQUEST", message: "请检查车况信息并上传 1 至 3 页有效图片。" }, { status: 400 });
 const tooLarge = () => Response.json({ code: "PAYLOAD_TOO_LARGE", message: "图片总量过大，请压缩至 3.5 MB 以内。" }, { status: 413 });
 
-async function readBody(request: Request, allowOverride: boolean) {
+async function readBody(request: Request, allowOverride: boolean, deadline: number) {
   if (Number(request.headers.get("content-length")) > limit) return tooLarge();
   const reader = request.body?.getReader();
   if (!reader) return invalid();
+  const timer = setTimeout(() => { void reader.cancel().catch(() => {}); }, deadline - Date.now());
   const chunks: Uint8Array[] = [];
   let bytes = 0;
   try {
     while (true) {
       const { value, done } = await reader.read();
+      if (Date.now() >= deadline) {
+        return Response.json({ code: "REQUEST_TIMEOUT", message: "图片上传超时，请重试。" }, { status: 408 });
+      }
       if (done) break;
       bytes += value.byteLength;
       if (bytes > limit) {
@@ -407,6 +450,7 @@ async function readBody(request: Request, allowOverride: boolean) {
   } catch {
     return invalid();
   } finally {
+    clearTimeout(timer);
     reader.releaseLock();
   }
 }
@@ -442,7 +486,10 @@ function overrides(headers: Headers, body: AuditRequest["modelOverride"]) {
 
 // Scrub the actual receipt before any SSE event, including short circuits.
 // Keep coordinates and reserve clean IDs across all pages.
-function redactReceipt(stage1: Stage1Output): Stage1Output {
+function redactReceipt(stage1: Stage1Output) {
+  // Classify before scrubbing, retaining only the final public IDs and a flag.
+  const preRedactedUnattributedAlert = diagnosticAttribution(stage1.lineItems, stage1.detectedMeta) === "unattributed";
+  const preRedactedSafetyIds = new Set<string>();
   const reserved = new Set(stage1.lineItems.map(line => line.id));
   const lineItems = stage1.lineItems.map(line => {
     let id = line.id;
@@ -450,6 +497,9 @@ function redactReceipt(stage1: Stage1Output): Stage1Output {
       id = `audit-${line.seq}`;
       while (reserved.has(id)) id += "-";
       reserved.add(id);
+    }
+    if (isSafetyCriticalRawName(line.rawName) || diagnosticNotesAffectItem(stage1.detectedMeta.diagnosticNotes, line)) {
+      preRedactedSafetyIds.add(id);
     }
     const name = scrubText(line.rawName, true);
     const rawName = name && name === line.rawName.normalize("NFKC").trim() ? line.rawName : name || "待核实项目";
@@ -461,17 +511,18 @@ function redactReceipt(stage1: Stage1Output): Stage1Output {
   }
   detectedMeta.diagnosticNotes = detectedMeta.diagnosticNotes?.map(note => scrubText(note, false)).filter(Boolean);
   const rejectionReason = stage1.rejectionReason && scrubText(stage1.rejectionReason, false);
-  return { ...stage1, rejectionReason, detectedMeta, lineItems };
+  return { stage1: { ...stage1, rejectionReason, detectedMeta, lineItems }, preRedactedSafetyIds, preRedactedUnattributedAlert };
 }
 
 export async function handleAuditRequest(request: Request, deps: AuditDeps = {}) {
+  const deadline = Date.now() + LIVE_BUDGET_MS;
   const ip = ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]
     .map(key => request.headers.get(key)?.split(",")[0].trim()).find(Boolean) || "local";
   const { allowed, retryAfterSec } = (deps.engineDeps?.rateLimit ?? defaultEngine.rateLimit)(ip);
   if (!allowed) return Response.json({ code: "RATE_LIMITED", message: "请求过于频繁，请稍后重试。" },
     { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
   const allowOverride = allowsModelOverride(request.headers);
-  const body = await readBody(request, allowOverride);
+  const body = await readBody(request, allowOverride, deadline);
   if (body instanceof Response) return body;
   const { images, vehicleContext } = body;
   const override = allowOverride ? overrides(request.headers, body.modelOverride) : undefined;
@@ -483,10 +534,11 @@ export async function handleAuditRequest(request: Request, deps: AuditDeps = {})
   return auditStream(request, async (emit, step, signal) => {
     step(1);
     const model = (deps.resolveStage1Model ?? resolveStage1Model)(override);
-    const { stage1: receipt, ...vision } = await runStage1Vision({
-      images, vehicleContext, model, signal, generateObjectImpl: deps.stage1GenerateObjectImpl,
-    });
-    const stage1 = redactReceipt(receipt);
+    const { stage1: receipt, ...vision } = await beforeDeadline(
+      Math.min(deadline, Date.now() + MODEL_BUDGET_MS), signal, (visionSignal, timeoutMs) => runStage1Vision({
+        images, vehicleContext, model, signal: visionSignal, timeoutMs, generateObjectImpl: deps.stage1GenerateObjectImpl,
+      }));
+    const { stage1, preRedactedSafetyIds, preRedactedUnattributedAlert } = redactReceipt(receipt);
     if (!stage1.isValidAutoQuote) {
       emit({
         type: "short_circuit", reason: "未识别到汽车维保工单，请上传清晰完整的汽车保养或常规维修报价单。",
@@ -497,8 +549,8 @@ export async function handleAuditRequest(request: Request, deps: AuditDeps = {})
     emit({ type: "stage1", stage1 });
     step(2);
     const result = await runStage2Audit({
-      stage1, vision, stage1Model: model.displayModel, vehicleContext,
-      model: (deps.resolveStage2Model ?? resolveStage2Model)(override), signal,
+      stage1, preRedactedSafetyIds, preRedactedUnattributedAlert, vision, stage1Model: model.displayModel, vehicleContext,
+      model: (deps.resolveStage2Model ?? resolveStage2Model)(override), signal, deadline,
       generateObjectImpl: deps.stage2GenerateObjectImpl, searchImpl: deps.searchImpl,
       engineDeps: deps.engineDeps, gitSha: deps.gitSha, onGuardrails: () => step(3),
     });

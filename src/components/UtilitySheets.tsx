@@ -292,7 +292,9 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
   const [exportFailed, setExportFailed] = useState(false);
   const sample = result.sampleKey ? SAMPLE_META[result.sampleKey] : null;
   const meta = result.stage1.detectedMeta;
-  const { model: vehicle, mileageKm, vehicleAgeYears } = reportVehicle(vehicleContext ?? sample?.vehicleContext, meta);
+  const { model: vehicle, mileageKm, vehicleAgeYears } = reportVehicle(
+    sample?.vehicleContext ?? vehicleContext, meta, sample ? "report" : "livePoster",
+  );
   const mileage = mileageText(mileageKm, vehicleAgeYears);
   const stage = stageLabels[result.stage2.maintenanceStage];
   const net = netSavingsText(summary);

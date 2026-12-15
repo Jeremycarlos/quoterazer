@@ -231,7 +231,10 @@ export function applySafetyGuardrailsToItems(items: readonly AuditedItem[], cont
   return guarded;
 }
 
-export function diagnosticAttribution(items: readonly AuditedItem[], context: SafetyContext) {
+export function diagnosticAttribution(
+  items: readonly Pick<AuditedItem, "rawName" | "matchedStandardId">[],
+  context: Pick<SafetyContext, "diagnosticNotes" | "hasFaultOrSafetyAlert">,
+) {
   const clauses = context.diagnosticNotes?.flatMap(diagnosticClauses) ?? [];
   const alerts = context.hasFaultOrSafetyAlert ? clauses : clauses.filter(isDiagnosticAlert);
   if (!alerts.length) return context.hasFaultOrSafetyAlert ? "unattributed" : "none";

@@ -137,6 +137,54 @@ test("vision timeout aborts the provider without retrying or accepting late resu
   assert.equal(aborted, true);
 });
 
+test("a stalled upload cannot outlive the live audit budget", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  let cancelled = false;
+  const upload = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+  const init = { method: "POST", duplex: "half", body: upload };
+  const pending = handleAuditRequest(new Request(url, init), mocks());
+  t.mock.timers.tick(55_000);
+  assert.ok(cancelled);
+  assert.equal((await pending).status, 408);
+});
+
+test("live timeouts cap both models at 25s, degrade search at 5s and reserve the final 5s for SSE", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const stage of ["vision", "search", "audit", "remaining"]) {
+    const deps = mocks();
+    let aborted = false;
+    function exceed(signal: AbortSignal | undefined, budget: number) {
+      t.mock.timers.tick(budget - 1);
+      const early = Boolean(signal?.aborted);
+      t.mock.timers.tick(1);
+      aborted = !early && signal?.aborted === true;
+    }
+    deps.stage1GenerateObjectImpl = async ({ abortSignal }) => {
+      if (stage === "vision") exceed(abortSignal, 25_000);
+      if (stage === "remaining") t.mock.timers.tick(24_000);
+      return { object: SAMPLES.corolla.stage1 };
+    };
+    deps.searchImpl = async ({ signal }) => {
+      if (stage === "search") exceed(signal, 5_000);
+      if (stage === "remaining") t.mock.timers.tick(4_000);
+      return { snippets: ["迟到的报价110元"], degraded: false };
+    };
+    deps.stage2GenerateObjectImpl = async ({ abortSignal }) => {
+      if (stage === "audit") exceed(abortSignal, 25_000);
+      if (stage === "remaining") exceed(abortSignal, 22_000);
+      return { object: SAMPLES.corolla.stage2 };
+    };
+    // Account for 5s of request handling outside provider calls.
+    if (stage === "remaining") deps.hasConfiguredModelKeys = () => { t.mock.timers.tick(5_000); return true; };
+    const last = (await events(await handleAuditRequest(request(), deps))).at(-1);
+    assert.ok(aborted, stage);
+    if (stage === "search") {
+      assert.ok(last?.type === "complete");
+      assert.equal(last.result.stage2.trace.events.find(e => e.step === "live_search")?.status, "fallback");
+    } else assert.equal(last?.type, "error", stage);
+  }
+});
+
 test("PII in free text, diagnostics, metadata, hints and search results stays out of the model prompt", async () => {
   const quote = structuredClone(SAMPLES.corolla.stage1);
   const privateText = "沪A·69K2E LHGCM82633A004352 139-1842-7731 车主：林思远";
@@ -242,6 +290,53 @@ test("raw safety names, diagnostic notes and reported symptoms independently tri
     ...body, vehicleContext: { ...body.vehicleContext, hasAbnormalSymptom: true },
   }), mocks()));
   assert.equal(reported.stage2.auditedItems[1].verdict, "verify_evidence");
+});
+
+test("redaction preserves raw safety and diagnostic matches even when a private ID is remapped", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage1.lineItems[0].id = "13812345678";
+  stage2.auditedItems[0].itemId = "audit-1";
+  stage1.lineItems[0].rawName = "客户：摆臂";
+  stage1.lineItems[1].rawName = "车主张三方向盘卡滞";
+  stage1.lineItems[2].rawName = "车主张三轮毂";
+  stage1.detectedMeta.diagnosticNotes = ["车主张三轮毂告警"];
+  const deps = mocks(stage1, stage2);
+  const outgoing: string[] = [];
+  deps.searchImpl = async options => {
+    outgoing.push(JSON.stringify(options));
+    return { snippets: [], degraded: true };
+  };
+  deps.stage2GenerateObjectImpl = async ({ prompt }) => {
+    outgoing.push(String(prompt));
+    return { object: stage2 };
+  };
+  const response = await handleAuditRequest(request(), deps);
+  const frames = await response.clone().text();
+  const result = await completed(response);
+  assert.doesNotMatch(frames + outgoing.join(""), /张三|13812345678|摆臂|方向盘|轮毂/);
+  const rows = result.stage2.auditedItems;
+  assert.deepEqual(rows.map(row => row.safetyGuardTriggered), [true, true, true, false, false]);
+  assert.ok(rows.slice(0, 3).every(row => row.rawName === "待核实项目" &&
+    row.verdict === "verify_evidence" && !row.defaultCheckedToCut));
+});
+
+test("a redacted unattributed warning still guards the whole bill alongside an attributed one", async () => {
+  const quote = structuredClone(SAMPLES.corolla.stage1);
+  quote.detectedMeta.diagnosticNotes = ["节气门损坏", "车主张三告警"];
+  const result = await completed(await handleAuditRequest(request(), mocks(quote)));
+  assert.doesNotMatch(JSON.stringify(result), /张三/);
+  assert.ok(result.stage2.auditedItems.every(row => row.verdict === "verify_evidence" && !row.defaultCheckedToCut));
+  assert.equal(result.stage2.trace.events.find(e => e.step === "safety_guardrail")?.detail.alertAttributed, false);
+});
+
+test("explicitly absent symptoms do not trigger verification or hide a subsequent positive finding", async () => {
+  const quote = structuredClone(SAMPLES.corolla.stage1);
+  quote.detectedMeta.diagnosticNotes = ["发动机运转正常，无异响", "无抖动", "未见告警"];
+  const normal = await completed(await handleAuditRequest(request(), mocks(quote)));
+  assert.ok(normal.stage2.auditedItems.every(row => !row.safetyGuardTriggered));
+  quote.detectedMeta.diagnosticNotes.push("发动机无异响，但节气门告警");
+  const warning = await completed(await handleAuditRequest(request(), mocks(quote)));
+  assert.deepEqual(warning.stage2.auditedItems.map(row => row.safetyGuardTriggered), [false, false, true, false, false]);
 });
 
 test("an unattributed alert guards every candidate even when the model says to cut", async () => {
@@ -686,6 +781,20 @@ test("guarded scripts reject each unsafe replacement or self-service suggestion 
   }
 });
 
+test("negated cuts and DIY warnings preserve scripts and cards without masking a later unsafe action", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage1.lineItems[0].rawName = "制动液";
+  stage2.auditedItems[0].verdict = "verify_evidence";
+  stage2.negotiationScripts = { gentle: "制动液不要自行处理", insider: "刹车片不能自行更换", firmLegal: "安全项不可删减" };
+  stage2.rebuttalCards = [{ advisorClaim: "制动液怎么处理?", userReply: "禁止取消", legalOrTechBasis: "不得擅自跳过" }];
+  const safe = await completed(await handleAuditRequest(request(), mocks(stage1, stage2)));
+  assert.deepEqual(safe.stage2.negotiationScripts, stage2.negotiationScripts);
+  assert.deepEqual(safe.stage2.rebuttalCards, stage2.rebuttalCards);
+  stage2.negotiationScripts.gentle += "，建议取消";
+  const unsafe = await completed(await handleAuditRequest(request(), mocks(stage1, stage2)));
+  assert.deepEqual(unsafe.stage2.rebuttalCards, []);
+});
+
 test("final safety flags reflect actual guards and not model guesses", async () => {
   const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
   stage2.auditedItems[1].isSafetyRelated = true;
@@ -740,4 +849,11 @@ test("multiple independent prices in one snippet cannot corroborate a single quo
   deps.searchImpl = async () => ({ degraded: false, snippets: ["报价100–110元", "报价￥110–120"] });
   const corroborated = await completed(await handleAuditRequest(request(), deps));
   assert.equal(corroborated.stage2.auditedItems[0].confidence, "high");
+  Object.assign(stage2.auditedItems[0], { fairPriceMin: 109, fairPriceMax: 111 });
+  for (const [snippet, source] of [["工时费100元，安装共120元", "llm_estimate"],
+    ["报价100-120元", "live_search"], ["报价110元", "live_search"]]) {
+    deps.searchImpl = async () => ({ degraded: false, snippets: [snippet] });
+    const audit = await completed(await handleAuditRequest(request(), deps));
+    assert.equal(audit.stage2.auditedItems[0].evidenceSource, source, snippet);
+  }
 });

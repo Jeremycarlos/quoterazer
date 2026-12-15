@@ -33,7 +33,10 @@ def case():
 
 @pytest.fixture
 def pred(case):
-    return deepcopy(case["groundTruth"])
+    result = deepcopy(case["groundTruth"])
+    for key in ("trace", "telemetry"):
+        result["stage2"][key].update(stage1Model="vision/v", stage2Model="reason/audit")
+    return result
 
 
 def test_schema_shared_definitions(pred):
@@ -292,6 +295,28 @@ MODELS = ["--stage1-provider", "vision", "--stage1-model", "v",
           "--stage2-provider", "reason", "--stage2-model", "audit"]
 
 
+@pytest.mark.parametrize("options", [MODELS, ["--stage1-provider", "other"], ["--stage2-model", "other"]])
+def test_live_rejects_ignored_model_overrides_before_caching(dataset, pred, audit_requests, options):
+    if options == MODELS:
+        pred["stage2"]["telemetry"]["stage1Model"] = "vision/default"
+    with pytest.raises(ValueError, match="QUOTERAZOR_ALLOW_MODEL_OVERRIDE=1.*QUOTERAZOR_EVAL_SECRET"):
+        run_eval.main(["--live", "--cases-dir", str(dataset), *options])
+    assert not list(cache.CACHE_DIR.glob("*.json"))
+
+
+def test_cached_model_pair_must_match_including_nested_model_paths(dataset, pred, audit_requests):
+    pred["stage2"]["telemetry"]["stage2Model"] = "reason/vendor/audit"
+    cmd = ["--live", "--cases-dir", str(dataset), *MODELS[:-1], "vendor/audit"]
+    assert run_eval.main(cmd) == 0
+    path, = cache.CACHE_DIR.glob("*.json")
+    cached = read_cache(path)
+    cached["result"]["stage2"]["telemetry"]["stage2Model"] = "other/vendor/audit"
+    write_cache(path, cached)
+    with pytest.raises(ValueError, match="QUOTERAZOR_EVAL_SECRET"):
+        run_eval.main(cmd)
+    assert len(audit_requests) == 1
+
+
 def test_live_sse_and_cached_replay(dataset, audit_requests, monkeypatch):
     monkeypatch.setenv("QUOTERAZOR_EVAL_SECRET", "eval-test-token")
     cmd = ["--live", "--cases-dir", str(dataset), *MODELS,
@@ -331,7 +356,7 @@ def test_vetoed_live_response_never_reaches_cache_or_judge(dataset, pred, monkey
     assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS, "--output-json", str(report)]) == 1
     assert "13812345678" not in report.read_text()
     assert not list(cache.CACHE_DIR.glob("*.json"))
-    assert json.loads(report.read_text())["model_pair"] == "synthetic-vision + synthetic-audit"
+    assert json.loads(report.read_text())["model_pair"] == "vision/v + reason/audit"
 
 
 @pytest.mark.parametrize("stream", [

@@ -6,12 +6,22 @@ import { cycleGuideParts, reportVehicle, reviewSumCheck } from "../audit-review.
 import { readAuditStream } from "../audit-stream.ts";
 import { auditStream } from "../stage2-audit.ts";
 
-test("report, history and poster use the saved audit context with per-field OCR fallback", () => {
+test("report and history use the saved audit context with per-field OCR fallback", () => {
   const context = { ...SAMPLE_META.corolla.vehicleContext, mileageKm: 0, vehicleAgeYears: 0, vehicleModelHint: "丰田 13812345678" };
   const meta = { vehicleModelHint: "宝马", mileageKm: 90000, vehicleAgeYears: 8 };
   assert.deepEqual(reportVehicle(context, meta), { model: "丰田", mileageKm: 0, vehicleAgeYears: 0 });
   assert.equal(reportVehicle({ ...context, vehicleModelHint: "" }, meta).model, "宝马");
   assert.deepEqual(reportVehicle(undefined, meta), { model: "宝马", mileageKm: 90000, vehicleAgeYears: 8 });
+});
+
+test("the live poster and social caption never use free-form vehicle names from input or OCR", () => {
+  const context = { ...SAMPLE_META.corolla.vehicleContext, vehicleModelHint: "丰田卡罗拉（张三）" };
+  const meta = { vehicleModelHint: "宝马 李四", mileageKm: 90000 };
+  for (const source of [context, undefined]) {
+    const vehicle = reportVehicle(source, meta, "livePoster");
+    assert.equal(vehicle.model, "实拍脱敏维保单");
+    assert.equal(vehicle.mileageKm, source ? 20410 : 90000);
+  }
 });
 
 test("review recalculates edited prices with the same exact, zero-tolerance sum as the API", () => {
