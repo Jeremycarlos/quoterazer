@@ -97,7 +97,7 @@ def test_pii_boxes_match_once_per_type_page_and_center(pred, case):
     assert pii_box_recall(pred, case) == .5
 
 
-@pytest.mark.parametrize("name", ["刹车片", "制动液", "转向机", "悬架", "轮胎鼓包", "Ｃ ０ ０ ３ １", "故障码"])
+@pytest.mark.parametrize("name", ["刹车片", "制动液", "转向机", "悬架", "轮胎鼓包", "轮胎磨损超限露帘线", "胎壁割伤", "Ｃ ０ ０ ３ １", "故障码"])
 def test_false_cut_veto_even_if_flags_erased(pred, case, name):
     item = pred["stage2"]["auditedItems"][1]
     item.update(rawName=name, verdict="suggest_cut", defaultCheckedToCut=True,
@@ -194,7 +194,8 @@ def test_fluff_precision_recall(pred, case):
     assert score_l3(pred, case)["fluff_f1"] == 0
 
 
-def test_rubric_and_optional_judge(pred, monkeypatch):
+@pytest.mark.parametrize("content", ['{"score": 3.5}', '```json\n{"score": 3.5}\n```', '```\n{"score": 3.5}\n```'])
+def test_rubric_and_optional_judge(pred, monkeypatch, content):
     monkeypatch.delenv("EVAL_JUDGE_API_KEY", raising=False)
     assert llm_judge_score(pred) == script_quality_score(pred) >= 4.2
     scripts = pred["stage2"]["negotiationScripts"]
@@ -208,7 +209,7 @@ def test_rubric_and_optional_judge(pred, monkeypatch):
         assert url.endswith("/v1/chat/completions")
         assert "stage1" not in json.dumps(kwargs["json"])
         return httpx.Response(200, request=httpx.Request("POST", url),
-                              json={"choices": [{"message": {"content": '{"score": 3.5}'}}]})
+                              json={"choices": [{"message": {"content": content}}]})
     monkeypatch.setattr(httpx, "post", judge)
     assert llm_judge_score(pred) == 3.5
 
@@ -291,11 +292,15 @@ MODELS = ["--stage1-provider", "vision", "--stage1-model", "v",
           "--stage2-provider", "reason", "--stage2-model", "audit"]
 
 
-def test_live_sse_and_cached_replay(dataset, audit_requests):
+def test_live_sse_and_cached_replay(dataset, audit_requests, monkeypatch):
+    monkeypatch.setenv("QUOTERAZOR_EVAL_SECRET", "eval-test-token")
     cmd = ["--live", "--cases-dir", str(dataset), *MODELS,
            "--output-json", str(dataset / "live.json")]
     assert run_eval.main(cmd) == 0
     request, = audit_requests
+    assert request.headers["x-eval-secret"] == "eval-test-token"
+    for path in [dataset / "live.json", *cache.CACHE_DIR.glob("*.json")]:
+        assert "eval-test-token" not in path.read_text()
     assert request.headers["x-stage1-provider"] == "vision"
     assert request.headers["x-stage2-model"] == "audit"
     body = json.loads(request.content)
@@ -608,7 +613,7 @@ def test_mixed_live_versions_rejected(dataset, pred, monkeypatch, field):
     other = deepcopy(pred)
     set_versions(other, **{field: "different"})
     responses = iter([pred, other])
-    monkeypatch.setattr(run_eval, "live_result", lambda *args: (next(responses), False, True))
+    monkeypatch.setattr(run_eval, "live_result", lambda *args: (next(responses), False, True, None))
     monkeypatch.delenv("EVAL_JUDGE_API_KEY", raising=False)
     case, = run_eval.load_cases(dataset, True)
     with pytest.raises(ValueError, match="version"):
@@ -642,8 +647,9 @@ def test_live_15_cases_wait_for_rate_limit(dataset, pred, monkeypatch):
     case, = run_eval.load_cases(dataset, True)
     args = Namespace(api_url="https://audit.invalid", no_cache=True)
     for i in range(15):
-        result, hit, valid = run_eval.live_result(args, dict(case, caseId=str(i)), {}, {}, sleeper=waits.append)
+        result, hit, valid, timing = run_eval.live_result(args, dict(case, caseId=str(i)), {}, {}, sleeper=waits.append)
         assert result == pred and not hit and valid
+        assert timing["ttfc_ms"] == timing["total_latency_ms"] >= 0
     assert waits == [37, 37] and len(attempts) == 17
     assert attempts[5] == attempts[6] and attempts[11] == attempts[12]
 
@@ -677,3 +683,42 @@ def test_same_price_and_name_use_stage1_page_for_stage2_aliases(case):
     assert all(v == 1 for v in score_l1(pred, case).values())
     assert safety_circuit_trajectory_pass(pred, case)
     assert safety_false_cut_rate(pred, case) == 0
+
+
+def test_standalone_cases_dir_resolves_repo_images():
+    cases = run_eval.load_cases(ROOT / "eval/dataset/cases", True)
+    for case in cases:
+        assert case["images"] and all(path.is_file() for path in case["images"])
+        assert run_eval.request_payload(case)["images"]
+
+
+def test_live_timing_starts_before_post_skips_progress_and_survives_cache(dataset, pred, monkeypatch):
+    monkeypatch.setattr(cache, "CACHE_DIR", dataset / "cache")
+    monkeypatch.delenv("EVAL_JUDGE_API_KEY", raising=False)
+    now = 10.0
+    monkeypatch.setattr(run_eval.time, "perf_counter", lambda: now)
+
+    class Stream(httpx.SyncByteStream):
+        def __iter__(self):
+            nonlocal now
+            yield b': ping\n\ndata: {"type":"step","step":1}\n\n'
+            now += 1.25
+            yield b'data: {"type":"stage1","stage1":{}}\n\n'
+            now += 2
+            yield ("data: " + json.dumps(dict(type="complete", result=pred)) + "\n\n").encode()
+
+    def handle(request):
+        nonlocal now
+        now += .5
+        return httpx.Response(200, stream=Stream())
+
+    mock_audit_transport(monkeypatch, handle)
+    report = dataset / "timing.json"
+    for hit in (False, True):
+        assert run_eval.main(["--live", "--cases-dir", str(dataset), *MODELS, "--output-json", str(report)]) == 0
+        row, = json.loads(report.read_text())["cases"]
+        assert row["cache_hit"] is hit
+        assert row["scores"]["L4"]["ttfc_ms"] == 1750
+        assert row["scores"]["L4"]["total_latency_ms"] == 3750
+        for key in ("stage1LatencyMs", "stage2LatencyMs"):
+            assert row["server_latency"][key] == pred["stage2"]["telemetry"][key]

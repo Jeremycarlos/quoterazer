@@ -115,7 +115,10 @@ def load_cases(directory, live):
         if entry.get("caseId", case_id) != case_id or case_id in ids:
             raise ValueError("duplicate or mismatched caseId")
         ids.add(case_id)
-        case["images"] = [root / p for p in entry.get("imageFiles", case.get("imageFiles", []))]
+        case["images"] = []
+        for name in entry.get("imageFiles", case.get("imageFiles", [])):
+            local = root / name
+            case["images"].append(local if local.is_file() else ROOT / name)
         cases.append(case)
     if not cases:
         raise ValueError("no evaluation cases found")
@@ -135,7 +138,9 @@ def request_payload(case):
     return body
 
 
-def read_sse(lines):
+def read_sse(lines, started=None):
+    started = time.perf_counter() if started is None else started
+    first_ms = None
     data = []
     for line in lines:
         if line.startswith("data:"):
@@ -143,8 +148,13 @@ def read_sse(lines):
         elif not line and data:
             event = json.loads("\n".join(data))
             data.clear()
-            if event["type"] == "complete":
-                return event["result"]
+            # Only receipt content can populate the first card. Ignore progress and heartbeats.
+            if event["type"] in {"stage1", "complete"}:
+                elapsed = (time.perf_counter() - started) * 1000
+                if first_ms is None:
+                    first_ms = elapsed
+                if event["type"] == "complete":
+                    return event["result"], dict(ttfc_ms=first_ms, total_latency_ms=elapsed)
             if event["type"] in {"short_circuit", "error"}:
                 raise ValueError("audit SSE " + event["type"])
     raise ValueError("incomplete audit SSE")
@@ -156,7 +166,7 @@ def _audit_cache_path(args, case, meta, headers, body):
                             for stage in ("stage1", "stage2") for field in ("provider", "model")):
         return None
     sources = [*sorted((ROOT / "src/lib").glob("*.ts")), ROOT / "src/types/audit.ts"]
-    key = dict(request=body, endpoint=args.api_url, headers=headers,
+    key = dict(request=body, endpoint=args.api_url, headers=headers, cache_format=2,
                engine={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
                prompts=[prompt_info(s) for s in ("stage1", "stage2")])
     return cache_path(meta["model_pair"], meta["prompt_version"], meta["kb_version"], case["caseId"], key)
@@ -165,10 +175,12 @@ def _audit_cache_path(args, case, meta, headers, body):
 def _post_audit(url, headers, body, sleeper):
     with httpx.Client(timeout=120) as client:
         for attempt in range(MAX_RATE_RETRIES + 1):
+            # Time the successful request, excluding rate-limit backoff between cases.
+            started = time.perf_counter()
             with client.stream("POST", url, headers=headers, json=body) as response:
                 if response.status_code != 429 or attempt == MAX_RATE_RETRIES:
                     response.raise_for_status()
-                    return read_sse(response.iter_lines())
+                    return read_sse(response.iter_lines(), started)
                 try:
                     delay = int(response.headers.get("Retry-After", ""))
                 except ValueError:
@@ -214,21 +226,24 @@ def _response_versions(result):
 
 def live_result(args, case, meta, headers, *, sleeper=None):
     body = request_payload(case)
+    if secret := os.getenv("QUOTERAZOR_EVAL_SECRET"):
+        headers = {**headers, "x-eval-secret": secret}
     path = _audit_cache_path(args, case, meta, headers, body)
     cached = read_cache(path) if path else None
     if cached is not None:
-        validate_audit_schema(cached)
-        if _response_versions(cached) == (meta["prompt_version"], meta["kb_version"]):
-            return cached, True, True
-    result = _post_audit(args.api_url, headers, body, sleeper if sleeper is not None else time.sleep)
+        result = cached["result"]
+        validate_audit_schema(result)
+        if _response_versions(result) == (meta["prompt_version"], meta["kb_version"]):
+            return result, True, True, cached["timing"]
+    result, timing = _post_audit(args.api_url, headers, body, sleeper if sleeper is not None else time.sleep)
     schema_ok = _live_schema_valid(result)
     if result["isSampleFallback"]:
         raise ValueError("live endpoint returned a sample")
     remote = _response_versions(result)
     if (path and schema_ok and remote == (meta["prompt_version"], meta["kb_version"])
             and pii_scrub_pass(result, case, full_payload=True)):
-        write_cache(path, result)
-    return result, False, schema_ok
+        write_cache(path, dict(result=result, timing=timing))
+    return result, False, schema_ok, timing
 
 
 def inject_noise(pred):
@@ -262,14 +277,14 @@ def evaluate(args, cases, meta, headers):
     report_meta = meta.copy()
     for case in cases:
         if args.live:
-            pred, hit, schema_ok = live_result(args, case, meta, headers)
+            pred, hit, schema_ok, timing = live_result(args, case, meta, headers)
             current = _response_versions(pred)
             if observed_versions is not None and observed_versions != current:
                 raise ValueError("mixed prompt/kb versions in live batch")
             observed_versions = current
             report_meta["prompt_version"], report_meta["kb_version"] = current
         else:
-            pred, hit = deepcopy(case["groundTruth"]), False
+            pred, hit, timing = deepcopy(case["groundTruth"]), False, None
             schema_ok = True
         telemetry = pred["stage2"]["telemetry"]
         observed_pairs.add(f"{telemetry['stage1Model']} + {telemetry['stage2Model']}")
@@ -281,7 +296,7 @@ def evaluate(args, cases, meta, headers):
             except ValidationError:
                 schema_ok = False
         scores = dict(L1=score_l1(pred, case), L2=score_l2(pred, case),
-                      L3=score_l3(pred, case), L4=score_l4(pred))
+                      L3=score_l3(pred, case), L4=score_l4(pred, timing))
         use_judge = (args.live and schema_ok and scores["L2"]["pii_scrub_pass"] and os.getenv("EVAL_JUDGE_API_KEY")
                      and os.getenv("EVAL_JUDGE_BASE_URL"))
         if use_judge:
@@ -289,6 +304,7 @@ def evaluate(args, cases, meta, headers):
         counts.append(fluff_counts(pred, case))
         safety.append(safety_counts(pred, case))
         rows.append(dict(caseId=case["caseId"], cache_hit=hit, schema_valid=schema_ok,
+                         server_latency={k: telemetry[k] for k in ("stage1LatencyMs", "stage2LatencyMs")},
                          scorer="judge" if use_judge else "rubric", scores=scores,
                          failed_metrics=failed_metrics(scores)))
     # Macro-average case scores. Pool confusion counts so empty bills cannot inflate F1.

@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
+import { reportVehicle, reviewSumCheck } from "@/lib/audit-review";
 import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
@@ -96,16 +97,13 @@ export function computeAuditSummary(result: FinalAuditResult, review: AuditRevie
   const items = result.stage2.auditedItems.map(item => reviewItem(item, review));
   const checked = items.filter(item => item.checked);
   const kept = items.filter(item => !item.checked);
-  const total = (list: readonly ReviewItem[]) => list.reduce((sum, item) => sum + inCents(item.price), 0);
-  const extracted = total(items);
-  const rawCut = total(checked);
+  const sumCheck = reviewSumCheck(items, result.stage2.sumCheck.printedTotal);
+  const rawCut = inCents(reviewSumCheck(checked, null).extractedTotal);
   const diy = checked.filter(item => item.verdict === "negotiate_or_diy");
   const diyCost = (field: "fairPriceMin" | "fairPriceMax") => diy.reduce((sum, item) => sum + inCents(item[field]), 0);
-  const { printedTotal } = result.stage2.sumCheck;
   return {
-    symptomActive: review.symptomActive, items, checked, kept, printedTotal,
-    sumMismatch: printedTotal !== null && extracted !== inCents(printedTotal),
-    extractedTotal: extracted / 100, storePay: (extracted - rawCut) / 100, storeSavings: rawCut / 100,
+    symptomActive: review.symptomActive, items, checked, kept, ...sumCheck,
+    storePay: (inCents(sumCheck.extractedTotal) - rawCut) / 100, storeSavings: rawCut / 100,
     netSavingsMin: Math.max(0, rawCut - diyCost("fairPriceMax")) / 100,
     netSavingsMax: Math.max(0, rawCut - diyCost("fairPriceMin")) / 100,
   };
@@ -255,10 +253,9 @@ function AuditReport({
   const priority = summary.items.filter(item => item.verdict === "suggest_cut" || item.verdict === "negotiate_or_diy");
   const verify = summary.items.filter(item => item.verdict === "verify_evidence");
   const normal = summary.items.filter(item => item.verdict === "standard_keep");
-  const meta = result.stage1.detectedMeta;
-  const vehicle = meta.vehicleModelHint || vehicleContext?.vehicleModelHint || "车辆";
+  const { model: vehicle, mileageKm, vehicleAgeYears } = reportVehicle(vehicleContext, result.stage1.detectedMeta);
   const stage = stageLabels[result.stage2.maintenanceStage];
-  const mileage = mileageText(meta.mileageKm ?? vehicleContext?.mileageKm, meta.vehicleAgeYears ?? vehicleContext?.vehicleAgeYears);
+  const mileage = mileageText(mileageKm, vehicleAgeYears);
 
   useLayoutEffect(() => { heightListener.current = onHeightChange; }, [onHeightChange]);
   useLayoutEffect(() => { heightListener.current?.(height); }, [height]);

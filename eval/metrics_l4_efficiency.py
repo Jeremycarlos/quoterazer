@@ -22,12 +22,17 @@ OPS = {">=": operator.ge, "<": operator.lt, "=": operator.eq, "<=": operator.le}
 LOWER_BETTER = {"safety_false_cut_rate", "ttfc_ms", "total_latency_ms", "avg_cost_rmb"}
 
 
-def score_l4(pred):
+def score_l4(pred, client_timing=None):
     t = pred["stage2"]["telemetry"]
     first, second, cost = t["stage1LatencyMs"], t["stage2LatencyMs"], t["estimatedCostRmb"]
     if min(first, second, cost) < 0:
         raise ValueError("negative telemetry")
-    return dict(ttfc_ms=first, total_latency_ms=first + second, avg_cost_rmb=cost)
+    if client_timing is None:
+        return dict(ttfc_ms=first, total_latency_ms=first + second, avg_cost_rmb=cost)
+    ttfc, total = client_timing["ttfc_ms"], client_timing["total_latency_ms"]
+    if not 0 <= ttfc <= total:
+        raise ValueError("invalid client timing")
+    return dict(ttfc_ms=ttfc, total_latency_ms=total, avg_cost_rmb=cost)
 
 
 def failed_metrics(summary):

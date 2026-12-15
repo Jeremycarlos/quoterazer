@@ -100,7 +100,7 @@ export default function HomePage() {
       <TeleprompterSheet open={workflow.teleprompterOpen} onClose={() => workflow.setTeleprompterOpen(false)}
         summary={summary} rebuttalCards={activeResult.stage2.rebuttalCards} />
       <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
-        result={activeResult} summary={summary} />
+        result={activeResult} summary={summary} vehicleContext={workflow.reportVehicle} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
         stage2={activeResult.stage2} />
     </>}

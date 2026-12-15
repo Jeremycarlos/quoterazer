@@ -69,6 +69,7 @@ const rates = [
   { model: /qwen2\.5-vl-72b/i, input: 16, output: 48 },
   { model: /gpt-4o-mini/i, input: 1.08, output: 4.32 },
   { model: /deepseek-(?:v3|chat)/i, input: 2, output: 8 },
+  { model: /qwen-vl-max/i, input: 3, output: 9 },
   { model: /qwen-plus/i, input: 0.8, output: 2 },
   { model: /claude-.*sonnet/i, input: 21.6, output: 108 },
 ];

@@ -1,7 +1,8 @@
 import regulations from "../../data/regulations.json" with { type: "json" };
 import { buildStage2UserPrompt } from "../prompts/stage2.ts";
 import {
-  diagnosticNotesAffectItem, isSafetyCriticalRawName, normalizeSafetyText, SAFETY_CRITICAL_STANDARD_IDS,
+  diagnosticClauseAffectsItem, diagnosticClauses, diagnosticNotesAffectItem, isDiagnosticAlert,
+  isSafetyCriticalRawName, normalizeSafetyText, SAFETY_CRITICAL_STANDARD_IDS,
   type AuditedItem, type AuditRequest, type Stage1Output,
 } from "../types/audit.ts";
 
@@ -49,6 +50,7 @@ const plateSerial = /(?:[A-Z0-9][\s-]*){4}[A-Z0-9学警港澳挂试领使]/;
 const sixthCharacter = String.raw`([\s-]*)(?!${evidenceStart})([A-Z0-9])(?=${faultCode.source}|[^A-Z0-9]|$)`;
 const plate = new RegExp(platePrefix.source + "(" + plateSerial.source + ")(?:" + sixthCharacter + ")?", "gi");
 const landline = /(?:联系电话|电话|座机|固话|热线|tel)\s*[:：=-]?\s*(?:(?:\+|00)?86[\s.-]*)?(?:\(?\s*(?:0\d{2,3}|[12]\d)\s*\)?[\s.-]?)?\d{3,4}[\s.-]?\d{4}(?!\d)/gi;
+const groupedPhone = /(?<!\d)1\d{2}[-. ]\d{4}[-. ]\d{4}(?!\d)/g;
 const standalonePhone = /(?<!\d)(?:(?:\+|00)?86[\s.-]*)?(?:\(0\d{2,3}\)|0\d{2,3}|400|800)[\s.-]*\d{3,4}[\s.-]*\d{4}(?!\d)/g;
 const mobile = /(?<!\d)(?:(?:\+|00)?86[\s.·_/-]*)?1[\s.·_/-]*[3-9](?:[\s.·_/-]*\d){9}(?!\d)/g;
 const partPrefix = /(?:OEM|零件号|配件号|件号|料号|配件|零件|空滤|机滤|滤芯|滤清器|火花塞|刹车片)\s*[:：#-]?\s*$/i;
@@ -91,6 +93,7 @@ function scrubField(text: string, allowPartNumber: boolean, replacement = mask) 
     if (allowOEM && /^\d{11}$/.test(number) && partPrefix.test(value.slice(0, index))) return number;
     return redact("phone");
   });
+  value = value.replace(groupedPhone, () => redact("phone"));
   value = value.replace(landline, () => redact("phone")).replace(standalonePhone, () => redact("phone"));
 
   value = value.replace(plate, (match, serial: string, gap: string, last: string, index: number) => {
@@ -228,12 +231,18 @@ export function applySafetyGuardrailsToItems(items: readonly AuditedItem[], cont
   return guarded;
 }
 
+export function diagnosticAttribution(items: readonly AuditedItem[], context: SafetyContext) {
+  const clauses = context.diagnosticNotes?.flatMap(diagnosticClauses) ?? [];
+  const alerts = context.hasFaultOrSafetyAlert ? clauses : clauses.filter(isDiagnosticAlert);
+  if (!alerts.length) return context.hasFaultOrSafetyAlert ? "unattributed" : "none";
+  return alerts.every(clause => items.some(item => diagnosticClauseAffectsItem(clause, item)))
+    ? "attributed" : "unattributed";
+}
+
 export function applySafetyGuardrails(items: readonly AuditedItem[], context: SafetyContext): AuditedItem[] {
-  // A pre-existing guard on another system does not explain this alert. If no
-  // line accounts for the notes, use the same fallback as an alert without notes.
-  const unattributed = context.hasFaultOrSafetyAlert &&
-    !items.some(item => diagnosticNotesAffectItem(context.diagnosticNotes, item));
-  const effectiveContext = unattributed ? { ...context, diagnosticNotes: undefined } : context;
+  // A guard on one system cannot explain an unrelated warning.
+  const unattributed = diagnosticAttribution(items, context) === "unattributed";
+  const effectiveContext = unattributed ? { ...context, hasFaultOrSafetyAlert: true, diagnosticNotes: undefined } : context;
   return applySafetyGuardrailsToItems(items, effectiveContext);
 }
 

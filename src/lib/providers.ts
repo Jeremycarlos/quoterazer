@@ -39,7 +39,8 @@ function settings(stage: Stage, override: Override) {
   const apiKey = process.env[spec.key]?.trim();
   const envModel = !configured || configured === provider ? process.env[prefix + "MODEL"]?.trim() : undefined;
   const modelId = override?.[`${stage}Model`] ?? (envModel || spec[stage]);
-  if (!apiKey || !/^[a-zA-Z0-9][\w.:/-]{0,199}$/.test(modelId)) return;
+  if (!apiKey || !/^[a-zA-Z0-9][\w.:/-]{0,199}$/.test(modelId) ||
+      modelId.includes("..") || (provider === "google" && modelId.includes("/"))) return;
   const baseURL = {
     google: undefined,
     openrouter: "https://openrouter.ai/api/v1",

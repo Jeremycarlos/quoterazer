@@ -7,9 +7,10 @@ import { mileageText, type CaptureSource, type HomeUtility, type RecentQuote, ty
 import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
 import type { PreparedPage } from "@/lib/image-prep";
-import {
-  AuditStreamEventSchema, type AuditedItem, type AuditRequest, type AuditSampleKey, type AuditStreamEvent,
-  type FinalAuditResult, type Stage1Output, type VehicleTier,
+import { readAuditStream } from "@/lib/audit-stream";
+import { reportVehicle } from "@/lib/audit-review";
+import type {
+  AuditedItem, AuditRequest, AuditSampleKey, FinalAuditResult, Stage1Output, VehicleTier,
 } from "@/types/audit";
 
 const MAX_HISTORY = 5;
@@ -38,41 +39,10 @@ interface Quote {
 type Demo = "sum-mismatch" | "fallback";
 type AuditSource = { pages: PreparedPage[] } | { key: AuditSampleKey; withScan: boolean; demo?: Demo };
 
-async function* readAuditStream(response: Response, signal: AbortSignal): AsyncGenerator<AuditStreamEvent> {
-  if (!response.body) throw new Error("Missing audit stream");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  const cancel = () => { void reader.cancel().catch(() => {}); };
-  signal.addEventListener("abort", cancel, { once: true });
-  let buffer = "";
-  try {
-    while (!signal.aborted) {
-      const { done, value } = await reader.read();
-      if (signal.aborted) return;
-      buffer = (buffer + decoder.decode(value, { stream: !done })).replace(/\r\n/g, "\n");
-      const frames = buffer.split("\n\n");
-      buffer = done ? "" : frames.pop()!;
-      for (const frame of frames) {
-        const data = frame.split("\n").filter(line => line.startsWith("data:"))
-          .map(line => line.slice(5).trimStart()).join("\n");
-        if (!data) continue;
-        const parsed = AuditStreamEventSchema.safeParse(JSON.parse(data));
-        if (!parsed.success) throw new Error("Invalid audit event");
-        yield parsed.data;
-      }
-      if (done) return;
-    }
-  } finally {
-    signal.removeEventListener("abort", cancel);
-    cancel();
-    reader.releaseLock();
-  }
-}
-
 function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = computeAuditSummary(result, review)): RecentQuote {
   const { detectedMeta: meta } = result.stage1;
-  const model = meta.vehicleModelHint || vehicle.vehicleModelHint || "车辆维保";
-  const mileage = mileageText(meta.mileageKm ?? vehicle.mileageKm, meta.vehicleAgeYears ?? vehicle.vehicleAgeYears);
+  const { model, mileageKm, vehicleAgeYears } = reportVehicle(vehicle, meta);
+  const mileage = mileageText(mileageKm, vehicleAgeYears);
   return {
     id, title: `${model} · ${result.isSampleFallback ? "体验样单" : "拍单审计"}`,
     subtitle: `${mileage} · 原单 ${formatMoney(summary.extractedTotal)}`,

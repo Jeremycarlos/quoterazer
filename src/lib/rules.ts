@@ -70,6 +70,11 @@ export function matchBenchmarkItem(
   const alias = aliases.find(entry =>
     name.endsWith(entry.name) || base.endsWith(entry.name) || aliasBase.endsWith(entry.name)
   );
+  // Allow labor annotations, but never price a bundle from its last component.
+  const description = rawName.normalize("NFKC").replace(/\s+/g, "").replace(/[+/、及与含](?:更换)?工时费?/g, "");
+  if (/[+/、及与含]/.test(description) && alias?.name !== name && alias?.name !== base.replace(/^更换/, "")) {
+    return miss;
+  }
   if (alias?.name !== name && separateComponent.test(name)) {
     return miss;
   }

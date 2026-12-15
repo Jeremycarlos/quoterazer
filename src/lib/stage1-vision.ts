@@ -8,6 +8,12 @@ export function validImageUrl(url: string): boolean {
   return !!data && data.length % 4 === 0 && Buffer.from(data, "base64").toString("base64") === data;
 }
 
+export class EmptyQuoteError extends Error {
+  constructor() {
+    super("未识别到报价明细，请重新清晰拍摄完整工单。");
+  }
+}
+
 interface VisionOptions {
   images: z.input<typeof AuditRequestSchema>["images"];
   vehicleContext: AuditRequest["vehicleContext"];
@@ -39,6 +45,7 @@ export async function runStage1Vision({
       ],
     }],
   }, generateObjectImpl, timeoutMs, signal);
+  if (stage1.isValidAutoQuote && !stage1.lineItems.length) throw new EmptyQuoteError();
   if (stage1.isValidAutoQuote && [...stage1.privacyBoxes, ...stage1.lineItems].some(row => row.pageIndex >= pages.length)) {
     throw new Error("识别页码超出上传页数");
   }

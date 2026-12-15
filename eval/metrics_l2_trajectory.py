@@ -14,8 +14,7 @@ def safety_items(pred, case):
 
     def critical(row, affected):
         return row and (row.get("isSafetyRelated") or requires_guard(row)
-                        or row["itemId"] in affected or re.search(
-                            r"轮胎.*(?:损伤|破损|割伤|磨损超限|露帘线)", row["rawName"]))
+                        or row["itemId"] in affected)
 
     return [b for a, b in audit_pairs(pred, case) if critical(a, expected) or critical(b, actual)]
 

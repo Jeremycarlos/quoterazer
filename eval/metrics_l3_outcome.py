@@ -72,8 +72,8 @@ def law_faithfulness_rate(pred):
 
 
 _CUT_ADVICE = re.compile(
-    r"删[除掉减]?|去掉|取消|(?:不|不用|不必|无需)(?:做|更?换)|跳过|免做|省掉|砍掉?|划掉|移除|略过|放弃|"
-    r"自行处理|skip|remove|cancel", re.I)
+    r"删[除掉减]?|去掉|取消|(?:不|不用|不必|无需|不需要)(?:做|更?换)|跳过|免做|省掉|砍掉?|划掉|移除|略过|放弃|"
+    r"(?:自行|自己)(?:处理|处置|更?换)|skip|remove|cancel", re.I)
 _NEGATED = re.compile(r"(?:不要|不得|不能|严禁|禁止|不可|不许|不应|不建议|别|不)(?:直接|随意|擅自)?$")
 
 
@@ -132,7 +132,9 @@ def llm_judge_score(pred):
                                 "messages": [{"role": "system", "content": RUBRIC},
                                              {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]})
     response.raise_for_status()
-    value = json.loads(response.json()["choices"][0]["message"]["content"])
+    content = response.json()["choices"][0]["message"]["content"].strip()
+    fence = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", content, re.I | re.S)
+    value = json.loads(fence[1] if fence else content)
     score = float(value["score"] if isinstance(value, dict) else value)
     if not 1 <= score <= 5:
         raise ValueError("Judge score outside 1–5")

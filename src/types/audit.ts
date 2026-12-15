@@ -50,7 +50,7 @@ const airbagSystem = new RegExp([
 const tireTerm = /(?:轮胎|胎侧|胎壁|胎面|胎肩|胎冠|胎圈|[前后左右车备]胎)/;
 // A wheel position alone can also describe a brake or sensor repair.
 const tireOrWheel = "(?:" + tireTerm.source + "|[前后左右]轮)";
-const tireDamage = /(?:鼓包|裂纹|开裂|龟裂|破裂|裂痕|裂缝)/;
+const tireDamage = /(?:鼓包|裂纹|开裂|龟裂|破裂|裂痕|裂缝|损伤|破损|割伤|磨损超限|露帘线)/;
 const damagedTire = new RegExp([
   "爆胎",
   tireOrWheel + /[\s\S]*?/.source + tireDamage.source,
@@ -300,7 +300,7 @@ export const AuditRequestSchema = z.object({
     mileageKm: z.number().min(0),
     vehicleAgeYears: z.number().min(0),
     vehicleTier: VehicleTierSchema,
-    vehicleModelHint: z.string().optional(),
+    vehicleModelHint: z.string().max(120).optional(),
     hasAbnormalSymptom: z.boolean().default(false),
   }),
   modelOverride: z.object({
@@ -344,12 +344,15 @@ const normalFinding = /(?<![不非未])正常(?![值范区标偏])|良好|无异
 const damageFinding = tireDamage.source + "|爆胎|渗漏|漏油|断裂";
 const abnormalFinding = new RegExp([
   /无法|不能|未恢复|未能恢复|未能|难以|[不非未]正常|正常(?:值|范围|区间|标准)/.source,
-  /低于|高于|超出|偏离|异常|超标|过[高低]|故障|报警|失效|损坏/.source,
+  /低于|高于|超出|偏离|异常|超标|过[高低]|故障|报警|告警|失效|损坏|异响|抖动/.source,
   damageFinding,
 ].join("|"));
 const normalRange = /(?<![不非未])(?:在|处于)正常范围(?!以?外|之外)内?/g;
 // 爆胎 already identifies the tire, even when the preceding clause names another system.
-const impliedDamage = new RegExp("^(?:仍|还)?(?:有|出现|存在|发现)?(?:" + tireDamage.source + "|破损|渗漏|漏油|断裂)");
+const impliedDamage = new RegExp([
+  "^(?:仍|还)?(?:有|出现|存在|发现)?(?:管路|油底壳)?(?:" + tireDamage.source + "|渗漏|漏油|断裂)",
+  /^(?:(?:已|严重)?超标(?:告警|报警)?|(?:达到|超过)磨损(?:极限|限值))$/.source,
+].join("|"));
 // Resolve explicit negatives such as "未发现发动机故障码" before looking
 // for a positive warning, so the embedded word 故障 does not reverse the result.
 const negatedAnomaly = new RegExp(
@@ -363,19 +366,27 @@ function diagnosticVariants(text: string): string[] {
   return safetyTextVariants(joined).map(value => value.replace(/发动机制动/g, " "));
 }
 
-function diagnosticClauses(note: string): string[] {
+export function isDiagnosticAlert(clause: string): boolean {
+  const text = normalizeSafetyText(clause);
+  return abnormalFinding.test(text) || /[PCBU][0-3][0-9A-F]{3}(?![A-Z0-9])/i.test(text);
+}
+
+export function diagnosticClauses(note: string): string[] {
   return note.split(/[。!！\n]+/).flatMap(sentence => {
     // Skip empty clauses in "，但" and keep 却 inside 冷却液, including OCR-spaced forms.
-    const clauses = sentence.split(/[,，;；]+|但是?|不过|然而|(?<!冷[ \t]*)却/).filter(clause => clause.trim());
+    const clauses = sentence.normalize("NFKC")
+      .split(/[,;、]+|(?:以及|并且|同时|及|和|与|\/)(?=\s*[PCBU]\s*[0-3])|但是?|不过|然而|(?<!冷[ \t]*)却/i)
+      .filter(clause => clause.trim());
     return clauses.flatMap((clause, index) => {
       const compact = normalizeSafetyText(clause);
       const finding = compact.replace(negatedAnomaly, "正常").replace(normalRange, "正常");
+      if (/^(?:需|建议|请)(?:复核|复测|复查)$/.test(finding)) return [];
       if (!finding || (normalFinding.test(finding) && !abnormalFinding.test(finding))) return [];
       // Carry the subject of "轮胎胎压正常但有裂纹" only when the damage has no subject of its own.
       if (index > 0 && impliedDamage.test(compact)) {
-        return diagnosticVariants(clauses[index - 1] + clause);
+        return [clauses[index - 1] + clause];
       }
-      return diagnosticVariants(clause);
+      return [clause];
     });
   });
 }
@@ -384,12 +395,17 @@ export function diagnosticNotesAffectItem(
   notes: readonly string[] | undefined,
   item: Pick<AuditedItem, "rawName" | "matchedStandardId">,
 ): boolean {
-  if (!notes?.length) return false;
+  return notes?.flatMap(diagnosticClauses).some(clause => diagnosticClauseAffectsItem(clause, item)) ?? false;
+}
+
+export function diagnosticClauseAffectsItem(
+  clause: string, item: Pick<AuditedItem, "rawName" | "matchedStandardId">,
+): boolean {
   const descriptions = diagnosticVariants(item.rawName);
   if (item.matchedStandardId) descriptions.push(item.matchedStandardId);
-  const normalizedNotes = notes.flatMap(diagnosticClauses);
+  const variants = diagnosticVariants(clause);
   return diagnosticSystems.some(system =>
-    descriptions.some(text => system.items.test(text)) && normalizedNotes.some(note => system.notes.test(note))
+    descriptions.some(text => system.items.test(text)) && variants.some(note => system.notes.test(note))
   );
 }
 

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { SAMPLES } from "../../../data/samples.ts";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
-import { AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
+import { isSafetyCriticalRawName, AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
 import {
   determineMaintenanceStage, getBenchmarkKB, matchBenchmarkItem, shouldTriggerLiveSearch,
 } from "../rules.ts";
@@ -602,7 +602,7 @@ test("model cost uses per-stage usage, rounds once and adds Tavily calls", () =>
 test("aggregate token estimates cover each model without double counting", () => {
   for (const [model, cost] of [
     ["gemini-2.5-flash", 20.16], ["qwen2.5-vl-72b-instruct", 64], ["gpt-4o-mini", 5.4],
-    ["deepseek-v3", 10], ["qwen-plus", 2.8], ["claude-sonnet", 129.6],
+    ["deepseek-v3", 10], ["qwen-plus", 2.8], ["dashscope/qwen-vl-max", 12], ["claude-sonnet", 129.6],
   ] as const) {
     assert.equal(estimateCostRmb({
       stage1Model: model, stage2Model: model, inputTokens: 1_000_000, outputTokens: 1_000_000,
@@ -638,4 +638,33 @@ test("bounded limiter evicts oldest inactive keys and supports reset", () => {
   assert.ok(limiter.check("a", 202).allowed);
   limiter.reset();
   assert.ok(limiter.check("a", 203).allowed);
+});
+
+test("each abnormal diagnostic clause must have a matching item", () => {
+  const rows = [{ ...proposedCut, rawName: "刹车片" }, { ...proposedCut, rawName: "空调清洗" }];
+  for (const diagnosticNotes of [["ABS报警", "P0420"], ["ABS报警，P0420"], ["ABS报警；P0420"], ["ABS报警、P0420"]]) {
+    const guarded = applySafetyGuardrails(rows, { ...normal, hasFaultOrSafetyAlert: true, diagnosticNotes });
+    assert.ok(guarded.every(i => i.safetyGuardTriggered && !i.defaultCheckedToCut), diagnosticNotes.join());
+  }
+  const unflagged = applySafetyGuardrails(rows, { ...normal, diagnosticNotes: ["ABS报警", "P0420"] });
+  assert.ok(unflagged.every(i => i.safetyGuardTriggered));
+  const targeted = applySafetyGuardrails(rows, {
+    ...normal, hasFaultOrSafetyAlert: true, diagnosticNotes: ["ABS报警，发动机正常", "C0031"],
+  });
+  assert.deepEqual(targeted.map(i => i.safetyGuardTriggered), [true, false]);
+});
+
+test("all severe tire findings trigger the runtime guard", () => {
+  for (const damage of ["损伤", "破损", "割伤", "磨损超限", "露帘线", "磨损超限露帘线"]) {
+    assert.equal(isSafetyCriticalRawName("轮胎" + damage), true);
+  }
+});
+
+test("compound services only match a whole package alias", () => {
+  for (const join of ["+", "＋", "/", "、", "及", "与", "含"]) {
+    const match = matchBenchmarkItem("机油机滤" + join + "空调滤芯套餐", "mainstream_ice");
+    assert.equal(match.matched, false, join);
+    assert.equal(shouldTriggerLiveSearch({ quotedPrice: 100 }, match).shouldSearch, true);
+  }
+  assert.equal(matchBenchmarkItem("空气滤芯+空调滤芯", "mainstream_ice").standardId, "dual_filter");
 });

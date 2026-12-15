@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { test, afterEach } from "node:test";
 import { SAMPLE_META, SAMPLES } from "../../../data/samples.ts";
 import { POST } from "../../app/api/audit/route.ts";
@@ -18,7 +20,7 @@ afterEach(() => { process.env = env; });
 function isolatedEnv(settings: Record<string, string> = {}) {
   process.env = { ...env };
   for (const name of Object.keys(process.env)) {
-    if (/^(QUOTERAZOR_STAGE|OPENAI_BASE_URL)|_API_KEY$/.test(name)) delete process.env[name];
+    if (/^(QUOTERAZOR_|OPENAI_BASE_URL)|_API_KEY$/.test(name)) delete process.env[name];
   }
   Object.assign(process.env, settings);
 }
@@ -63,9 +65,10 @@ async function completed(response: Response) {
   return FinalAuditResultSchema.parse(last.result);
 }
 
-test("the App Router audit module exposes only runtime and POST", async () => {
+test("the App Router audit module exposes POST and the 60-second Node runtime configuration", async () => {
   const route = await import("../../app/api/audit/route.ts");
-  assert.deepEqual(Object.keys(route).sort(), ["POST", "runtime"]);
+  assert.deepEqual(Object.keys(route).sort(), ["POST", "maxDuration", "runtime"]);
+  assert.equal(route.maxDuration, 60);
   assert.equal(route.runtime, "nodejs");
 });
 
@@ -137,7 +140,9 @@ test("vision timeout aborts the provider without retrying or accepting late resu
 test("PII in free text, diagnostics, metadata, hints and search results stays out of the model prompt", async () => {
   const quote = structuredClone(SAMPLES.corolla.stage1);
   const privateText = "沪A·69K2E LHGCM82633A004352 139-1842-7731 车主：林思远";
-  quote.detectedMeta.docNo = "PRIVATE-DOC";
+  quote.detectedMeta.docNo = "PRIVATE-DOC 100-0000-0001 " + privateText;
+  quote.detectedMeta.dealerName = "门店 " + privateText;
+  quote.detectedMeta.vehicleModelHint = "丰田 " + privateText;
   quote.detectedMeta.diagnosticNotes = [`怠速正常 ${privateText}`];
   quote.lineItems[1].rawName += " " + privateText;
   Object.assign(quote.detectedMeta, { ownerName: "周明轩", phone: "13800000000", image: image.dataUrl });
@@ -157,6 +162,7 @@ test("PII in free text, diagnostics, metadata, hints and search results stays ou
   assert.match(prompt, /工时 120 元/);
   assert.match(query, /发动机内部深度清洗/);
   assert.doesNotMatch(prompt + query, /沪A|69K2E|LHGCM|139|138|林思远|周明轩|PRIVATE-DOC|ownerName|phone|privacyBoxes|box2d|base64|aW1hZ2U=/);
+  assert.doesNotMatch(JSON.stringify(result), /沪A|69K2E|LHGCM|139-1842|林思远|周明轩|100-0000/);
   assert.ok(result.stage2.trace.piiScrubbed && result.stage2.trace.stage2PromptContextRedacted);
 });
 
@@ -251,9 +257,10 @@ test("routine brake guards cannot explain an unrelated alert, but diagnostic not
   quote.lineItems[0].rawName = "刹车油";
   quote.detectedMeta.hasFaultOrSafetyAlert = true;
   quote.lineItems[1].rawName = "发动机修理";
-  for (const notes of [undefined, ["仪表警示灯亮，待查"], ["制动液正常"]]) {
+  for (const notes of [undefined, ["仪表警示灯亮，待查"], ["制动液正常"], ["ABS报警", "P0420"]]) {
     quote.detectedMeta.diagnosticNotes = notes;
     const unknown = await completed(await handleAuditRequest(request(), mocks(quote)));
+    assert.equal(unknown.stage2.trace.events.find(e => e.step === "safety_guardrail")?.detail.alertAttributed, false);
     assert.ok(unknown.stage2.auditedItems.every(i =>
       i.safetyGuardTriggered && i.verdict === "verify_evidence" && !i.defaultCheckedToCut));
   }
@@ -524,6 +531,7 @@ test("provider defaults, explicit environment and header precedence select the i
   const deps = mocks();
   deps.resolveStage1Model = resolveStage1Model;
   deps.resolveStage2Model = resolveStage2Model;
+  process.env.QUOTERAZOR_ALLOW_MODEL_OVERRIDE = "1";
   const result = await completed(await handleAuditRequest(request({
     ...body, modelOverride: { stage1Provider: "openrouter", stage1Model: "vl-model", stage2Model: "from-body" },
   }, { "x-stage2-provider": "dashscope", "x-stage2-model": "from-header" }), deps));
@@ -595,4 +603,141 @@ test("GET and POST replay all three validated samples without model keys and rej
   }
   assert.equal(getSample(new Request(url + "/sample?key=unknown")).status, 400);
   assert.equal((await postSample(request("{"))).status, 400);
+});
+
+test("copying the environment template keeps automatic model selection and overrides disabled", () => {
+  const template = parseEnv(readFileSync(new URL("../../../.env.example", import.meta.url), "utf8"));
+  assert.ok(!Object.keys(template).some(key => key.startsWith("QUOTERAZOR_")));
+  isolatedEnv({ ...template, DASHSCOPE_API_KEY: "placeholder" });
+  assert.equal(resolveStage1Model().modelId, "qwen-vl-max");
+  assert.equal(resolveStage2Model().modelId, "qwen-plus");
+});
+
+test("only explicitly authorized requests can select providers or models", async () => {
+  isolatedEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "fake", OPENROUTER_API_KEY: "fake", DEEPSEEK_API_KEY: "fake" });
+  const send = async (secret = "", modelOverride: unknown = { stage1Provider: "openrouter", stage1Model: "custom" }) => {
+    const deps = { ...mocks(), hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model };
+    const { stage2: { trace } } = await completed(await handleAuditRequest(request({ ...body, modelOverride }, {
+      "x-stage2-provider": "openrouter", "x-stage2-model": "other/model", "x-eval-secret": secret,
+    }), deps));
+    return [trace.stage1Model, trace.stage2Model];
+  };
+  const defaults = ["google/gemini-2.5-flash", "deepseek/deepseek-chat"];
+  const custom = ["openrouter/custom", "openrouter/other/model"];
+  assert.deepEqual(await send(), defaults);
+  assert.deepEqual(await send("anything", 42), defaults);
+  process.env.QUOTERAZOR_EVAL_SECRET = "test-secret";
+  for (const value of ["", "test", "test-secreX"]) assert.deepEqual(await send(value), defaults);
+  assert.deepEqual(await send("test-secret"), custom);
+  process.env.QUOTERAZOR_ALLOW_MODEL_OVERRIDE = "1";
+  assert.deepEqual(await send(), custom);
+});
+
+test("model IDs reject double dots and Google path separators", () => {
+  isolatedEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "fake", OPENROUTER_API_KEY: "fake" });
+  for (const stage1Model of ["group/model", "model..v1"]) {
+    assert.equal(hasConfiguredModelKeys({ stage1Model }), false);
+    assert.throws(() => resolveStage2Model({ stage2Provider: "google", stage2Model: stage1Model }));
+  }
+  assert.throws(() => resolveStage1Model({ stage1Provider: "openrouter", stage1Model: "model..v1" }));
+  assert.equal(resolveStage1Model({ stage1Provider: "openrouter", stage1Model: "group/model" }).modelId, "group/model");
+});
+
+test("redaction keeps both stages aligned, preserves OEM numbers and avoids ID collisions", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage1.lineItems[0].id = "13812345678";
+  stage1.lineItems[1].id = "沪A12345";
+  stage1.lineItems[2].id = "audit-1";
+  stage1.lineItems[0].rawName = "空滤 13717590597";
+  stage1.rejectionReason = "车主：张三";
+  stage1.detectedMeta.docDate = "13812345678";
+  stage2.auditedItems.slice(0, 3).forEach((item, i) => { item.itemId = "audit-" + (i + 1); });
+  stage2.auditedItems[0].plainReason = "请核对 13812345678";
+  const result = await completed(await handleAuditRequest(request(), mocks(stage1, stage2)));
+  assert.doesNotMatch(JSON.stringify(result), /13812345678|沪A12345|张三/);
+  const ids = result.stage1.lineItems.map(line => line.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.equal(ids[2], "audit-1");
+  assert.equal(result.stage1.lineItems[0].rawName, "空滤 13717590597");
+  assert.deepEqual(result.stage2.auditedItems.map(i => i.itemId), ids);
+  stage1.isValidAutoQuote = false;
+  const stream = await events(await handleAuditRequest(request(), mocks(stage1)));
+  assert.equal(stream[1].type, "short_circuit");
+  assert.doesNotMatch(JSON.stringify(stream), /13812345678|沪A12345|张三/);
+});
+
+test("empty positive OCR emits a safe reshoot message before Stage 2", async () => {
+  const deps = mocks({ ...SAMPLES.corolla.stage1, lineItems: [] });
+  await assert.rejects(runStage1Vision({ ...body, model: mockModel, generateObjectImpl: deps.stage1GenerateObjectImpl }), /重新.*拍摄/);
+  const stream = await events(await handleAuditRequest(request(), deps));
+  assert.deepEqual(stream.map(e => e.type), ["step", "error"]);
+  assert.ok(stream[1].type === "error" && /重新.*拍摄/.test(stream[1].message));
+});
+
+test("guarded scripts reject each unsafe replacement or self-service suggestion independently", async () => {
+  for (const advice of ["无需更换", "不必更换", "不用更换", "不更换", "自行处理", "自己处理"]) {
+    const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+    stage1.lineItems[0].rawName = "制动液";
+    stage2.auditedItems[0].verdict = "verify_evidence";
+    stage2.negotiationScripts = { gentle: "制动液" + advice + "。", insider: "先核实", firmLegal: "请书面确认" };
+    stage2.rebuttalCards = [];
+    const result = await completed(await handleAuditRequest(request(), mocks(stage1, stage2)));
+    assert.match(result.stage2.negotiationScripts.gentle, /检测/, advice);
+  }
+});
+
+test("final safety flags reflect actual guards and not model guesses", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage2.auditedItems[1].isSafetyRelated = true;
+  stage1.lineItems[0].rawName = "轮胎磨损超限露帘线";
+  const result = await completed(await handleAuditRequest(request(), mocks(stage1, stage2)));
+  assert.deepEqual(result.stage2.auditedItems.map(i => i.isSafetyRelated), [true, false, false, false, false]);
+  assert.ok(result.stage2.auditedItems.every(i => i.isSafetyRelated === i.safetyGuardTriggered));
+});
+
+test("trusted proxy headers take precedence and vehicle hints are bounded", async () => {
+  const ips: string[] = [];
+  const deps = mocks();
+  const limit = createRateLimiter();
+  deps.engineDeps = { rateLimit: ip => { ips.push(ip); return limit(ip); } };
+  const forwarded = { "x-forwarded-for": "192.0.2.1, 192.0.2.4" };
+  const real = { ...forwarded, "x-real-ip": "192.0.2.2" };
+  for (const headers of [{ ...real, "x-vercel-forwarded-for": "192.0.2.3, 192.0.2.4" }, real, forwarded]) {
+    await completed(await handleAuditRequest(request(body, headers), deps));
+  }
+  assert.deepEqual(ips, ["192.0.2.3", "192.0.2.2", "192.0.2.1"]);
+  const send = (n: number) => handleAuditRequest(request({
+    ...body, vehicleContext: { ...body.vehicleContext, vehicleModelHint: "车".repeat(n) },
+  }), deps);
+  await completed(await send(120));
+  assert.equal((await send(121)).status, 400);
+});
+
+test("only the eight highest eligible lines are searched, without reordering the bill", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  const prices = [10, 90, 70, 50, 30, 80, 60, 20, 40, 100];
+  stage1.lineItems = prices.map((quotedPrice, i) => ({
+    ...stage1.lineItems[0], seq: i + 1, id: "L" + i, rawName: "特殊服务" + quotedPrice, quotedPrice,
+  }));
+  stage2.auditedItems = stage1.lineItems.map(({ id }) => ({ ...stage2.auditedItems[0], itemId: id }));
+  const deps = mocks(stage1, stage2);
+  const queries: string[] = [];
+  deps.searchImpl = async ({ itemName }) => { queries.push(itemName); return { degraded: false, snippets: [] }; };
+  const result = await completed(await handleAuditRequest(request(), deps));
+  assert.deepEqual(queries, [100, 90, 80, 70, 60, 50, 40, 30].map(n => "特殊服务" + n));
+  assert.equal(result.stage2.telemetry.liveSearchCalls, 8);
+  assert.deepEqual(result.stage2.auditedItems.map(i => i.quotedPrice), prices);
+});
+
+test("multiple independent prices in one snippet cannot corroborate a single quote", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage1.lineItems[0].rawName = "排气管支架";
+  Object.assign(stage2.auditedItems[0], { fairPriceMin: 90, fairPriceMax: 130 });
+  const deps = mocks(stage1, stage2);
+  deps.searchImpl = async () => ({ degraded: false, snippets: ["工时费100元，配件及安装共800元", "工时费110元，合计900元"] });
+  const result = await completed(await handleAuditRequest(request(), deps));
+  assert.equal(result.stage2.auditedItems[0].evidenceSource, "llm_estimate");
+  deps.searchImpl = async () => ({ degraded: false, snippets: ["报价100–110元", "报价￥110–120"] });
+  const corroborated = await completed(await handleAuditRequest(request(), deps));
+  assert.equal(corroborated.stage2.auditedItems[0].confidence, "high");
 });

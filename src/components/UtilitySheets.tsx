@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { Check, ChevronDown, Clipboard, Download, X } from "lucide-react";
 import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../data/samples";
 import type { AuditSampleKey, FinalAuditResult, Stage2Output, VehicleTier } from "@/types/audit";
+import { cycleGuideParts, reportVehicle } from "@/lib/audit-review";
 import { formatMoney, netSavingsText, VerdictBadge, type AuditReviewSummary } from "./DraggableAuditDrawer";
 import { mileageText, previewMaintenanceStage, stageLabels, type VehicleContext } from "./HomeDashboard";
 
@@ -170,8 +171,13 @@ function CycleGuideContent({ initialTier }: { initialTier: keyof typeof CYCLE_GU
   const [tier, setTier] = useState(initialTier);
   return <>
     <Segments options={cycleTiers} value={tier} onChange={setTier} label="保养周期车型档位" />
-    {/* This HTML is repository-owned static copy from data/samples.ts. */}
-    <div className="qr-info" dangerouslySetInnerHTML={{ __html: CYCLE_GUIDES[tier] }} />
+    <div className="qr-info">
+      {cycleGuideParts(CYCLE_GUIDES[tier]).map((part, index) => {
+        if (part.kind === "break") return <br key={index} />;
+        if (part.kind === "strong") return <strong key={index}>{part.text}</strong>;
+        return part.text;
+      })}
+    </div>
   </>;
 }
 
@@ -229,7 +235,7 @@ function GarageForm({ vehicleContext, onSave, onClose }: GarageSheetProps) {
 
   return <form className="flex flex-col gap-2" onSubmit={save}>
     <label className="text-xs text-[var(--ink-2)]">车型
-      <input className="qr-input mt-1" value={name} onChange={event => setName(event.target.value)} placeholder="输入车型" />
+      <input className="qr-input mt-1" value={name} maxLength={120} onChange={event => setName(event.target.value)} placeholder="输入车型" />
     </label>
     <div className="grid grid-cols-2 gap-2">
       <label className="text-xs text-[var(--ink-2)]">里程（km）
@@ -275,14 +281,19 @@ function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: num
   return lines;
 }
 
-function SharePoster({ result, summary }: { result: FinalAuditResult; summary: AuditReviewSummary }) {
+interface PosterProps {
+  result: FinalAuditResult;
+  summary: AuditReviewSummary;
+  vehicleContext?: VehicleContext;
+}
+
+function SharePoster({ result, summary, vehicleContext }: PosterProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [exportFailed, setExportFailed] = useState(false);
   const sample = result.sampleKey ? SAMPLE_META[result.sampleKey] : null;
   const meta = result.stage1.detectedMeta;
-  // The export uses only fixed labels, numeric fields and known sample fixture text.
-  const vehicle = sample?.vehicle ?? "车辆维保审计";
-  const mileage = mileageText(sample?.vehicleContext.mileageKm ?? meta.mileageKm, sample?.vehicleContext.vehicleAgeYears ?? meta.vehicleAgeYears);
+  const { model: vehicle, mileageKm, vehicleAgeYears } = reportVehicle(vehicleContext ?? sample?.vehicleContext, meta);
+  const mileage = mileageText(mileageKm, vehicleAgeYears);
   const stage = stageLabels[result.stage2.maintenanceStage];
   const net = netSavingsText(summary);
   const figures = `原单 ${formatMoney(summary.extractedTotal)} → 店内实付 ${formatMoney(summary.storePay)}`;
@@ -367,11 +378,9 @@ function SharePoster({ result, summary }: { result: FinalAuditResult; summary: A
   </>;
 }
 
-export function SharePosterSheet({ result, summary, ...sheet }: SheetProps & {
-  result: FinalAuditResult; summary: AuditReviewSummary;
-}) {
+export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: SheetProps & PosterProps) {
   return <SheetFrame {...sheet} title="9:16 脱敏防宰战报（适配小红书）">
-    {sheet.open && <SharePoster result={result} summary={summary} />}
+    {sheet.open && <SharePoster result={result} summary={summary} vehicleContext={vehicleContext} />}
   </SheetFrame>;
 }
 

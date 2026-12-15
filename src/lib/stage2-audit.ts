@@ -1,13 +1,14 @@
+import { timingSafeEqual } from "node:crypto";
 import { z } from "zod/v4";
 import { buildStage2UserPrompt, PROMPT_VERSION, STAGE2_SYSTEM_PROMPT, type Stage2PromptInput } from "../prompts/stage2.ts";
 import {
   AgentTraceSchema, AuditRequestSchema, AuditedItemSchema, FinalAuditResultSchema, Stage2OutputSchema,
-  SAFETY_CRITICAL_STANDARD_IDS, SCHEMA_VERSION, diagnosticNotesAffectItem, isSafetyCriticalRawName,
+  SAFETY_CRITICAL_STANDARD_IDS, SCHEMA_VERSION, isSafetyCriticalRawName,
   type AgentTrace, type AgentTraceEvent, type AuditRequest, type AuditStreamEvent, type AuditedItem,
   type Stage1Output,
 } from "../types/audit.ts";
 import { computeDeterministicConfidence } from "./confidence.ts";
-import { applySafetyGuardrails, getRegulationsKB, sanitizeLawCitationsInText, validateLawCodes } from "./guardrails.ts";
+import { applySafetyGuardrails, diagnosticAttribution, getRegulationsKB, sanitizeLawCitationsInText, scrubPiiText, validateLawCodes } from "./guardrails.ts";
 import { computeSavingsSummary, computeSumCheck, estimateCostRmb } from "./pricing.ts";
 import {
   generateValidated, hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model,
@@ -16,8 +17,9 @@ import {
 import { createRateLimiter as createLimiter, defaultAuditRateLimiter } from "./rate-limit.ts";
 import { determineMaintenanceStage, getBenchmarkKB, matchBenchmarkItem, shouldTriggerLiveSearch, type BenchmarkItem } from "./rules.ts";
 import { scrubText, searchMaintenancePrice, type SearchResult } from "./search-tool.ts";
-import { runStage1Vision, validImageUrl, type VisionResult } from "./stage1-vision.ts";
+import { EmptyQuoteError, runStage1Vision, validImageUrl, type VisionResult } from "./stage1-vision.ts";
 
+const MAX_LIVE_SEARCH_ITEMS = 8;
 const versions = { schemaVersion: SCHEMA_VERSION, promptVersion: PROMPT_VERSION, kbVersion: getBenchmarkKB().kbVersion };
 type Context = AuditRequest["vehicleContext"];
 
@@ -68,7 +70,7 @@ function protectAdvice(
   // Treat each card as a unit: a reply can refer back to the advisor's question.
   function conflicts(advice: string) {
     const text = normalize(advice);
-    if (!/删|去掉|取消|不做|不换|不用做|不用换|无需做|无需换|跳过|免做|省掉|砍|划掉|移除|略过|放弃|skip|remove|cancel/.test(text)) return false;
+    if (!/删|去掉|取消|(?:不|不用|不必|无需|不需要)(?:做|更?换)|(?:自行|自己)(?:处理|处置|更?换)|跳过|免做|省掉|砍|划掉|移除|略过|放弃|skip|remove|cancel/.test(text)) return false;
     return guardedNames.some(name => text.includes(name)) || isSafetyCriticalRawName(text) ||
       /安全项|全部|所有|这项|该项|这些/.test(text) || !optionalNames.some(name => text.includes(name));
   }
@@ -84,12 +86,17 @@ function searchEvidence(snippets: string[], { fairPriceMin, fairPriceMax }: Deci
   const quotes = [...new Set(snippets)].flatMap(snippet => {
     const text = snippet.replace(/(\d),(?=\d{3}\b)/g, "$1");
     const match = /([¥￥])?\s*(\d+(?:\.\d+)?)(?:\s*[-–—~至]\s*[¥￥]?(\d+(?:\.\d+)?))?\s*(元)?/g;
+    const amounts: { min: number; max: number }[] = [];
     for (const [, currency, low, high, yuan] of text.matchAll(match)) {
       if (!currency && !yuan) continue;
       const min = Number(low), max = Number(high ?? low);
-      if (min > 0 && Number.isFinite(max) && max >= min) return [{ min, max }];
+      if (min > 0 && Number.isFinite(max) && max >= min) amounts.push({ min, max });
     }
-    return [];
+    if (!amounts.length) return [];
+    const min = Math.min(...amounts.map(q => q.min)), max = Math.max(...amounts.map(q => q.max));
+    // A labor price and a package total cannot be assigned to this row reliably.
+    if (amounts.length > 1 && max > min * 1.2) return [];
+    return [{ min, max }];
   });
   const cluster = quotes.map(({ min }) => quotes.filter(q => q.min >= min && q.max <= min * 1.2))
     .sort((a, b) => b.length - a.length)[0] ?? [];
@@ -173,7 +180,7 @@ export async function runStage2Audit({
   }
 
   const { diagnosticNotes, hasFaultOrSafetyAlert } = stage1.detectedMeta;
-  const vehicleModelHint = engine.scrubText(vehicleContext.vehicleModelHint ?? stage1.detectedMeta.vehicleModelHint ?? "", false);
+  const vehicleModelHint = engine.scrubText(vehicleContext.vehicleModelHint ?? stage1.detectedMeta.vehicleModelHint ?? "", false).slice(0, 120);
   const context = { ...vehicleContext, vehicleModelHint };
   const { vehicleTier } = context;
   const maintenanceStage = engine.maintenanceStage(context);
@@ -207,10 +214,13 @@ export async function runStage2Audit({
   const kbHits = input.matchedBenchmarks.length;
   record("kb_lookup", "ok", { kbHits });
 
-  const routed = safeLines.flatMap((row, i) => {
+  const eligible = safeLines.flatMap((row, i) => {
     const { shouldSearch, reason } = engine.shouldSearch(row, matches[i]);
     return shouldSearch ? [{ ...row, reason }] : [];
   });
+  const routed = eligible.length > MAX_LIVE_SEARCH_ITEMS
+    ? eligible.sort((a, b) => b.quotedPrice - a.quotedPrice).slice(0, MAX_LIVE_SEARCH_ITEMS)
+    : eligible;
   const itemIds = routed.map(row => row.id);
   trace.liveSearchTriggered = routed.length > 0;
   const liveSearchReason = routed.map(row => `${row.id} ${row.reason}`).join("。");
@@ -253,7 +263,7 @@ export async function runStage2Audit({
     for (const code of strippedCodes) rejected.add(code);
     return [item.itemId, { ...item, lawCodes: validCodes }];
   }));
-  const clean = (text: string) => engine.filterLegalText(text, rejected);
+  const clean = (text: string) => engine.scrubText(engine.filterLegalText(text, rejected), false);
   if (byId.size !== safeLines.length || value.auditedItems.length !== byId.size || safeLines.some(row => !byId.has(row.id))) {
     throw new Error("审计明细与识别行不一致");
   }
@@ -290,9 +300,9 @@ export async function runStage2Audit({
       }),
     };
   });
-  const auditedItems = engine.guardrails(candidates, {
-    hasAbnormalSymptom: context.hasAbnormalSymptom, hasFaultOrSafetyAlert, diagnosticNotes,
-  });
+  const safetyContext = { hasAbnormalSymptom: context.hasAbnormalSymptom, hasFaultOrSafetyAlert, diagnosticNotes };
+  const auditedItems = engine.guardrails(candidates, safetyContext)
+    .map(item => ({ ...item, isSafetyRelated: item.safetyGuardTriggered }));
   const rows = auditedItems.map((item, i) => ({
     item, id: safeLines[i].id, match: matches[i].item, originalVerdict: candidates[i].verdict,
   }));
@@ -301,7 +311,7 @@ export async function runStage2Audit({
   const { negotiationScripts, rebuttalCards } = protectAdvice(value, clean, rows, overridden);
   record("safety_guardrail", guarded.length ? "triggered" : "ok", {
     itemIds: guarded.map(row => row.id), overridden,
-    alertAttributed: auditedItems.some(item => diagnosticNotesAffectItem(diagnosticNotes, item)),
+    alertAttributed: diagnosticAttribution(auditedItems, safetyContext) === "attributed",
   });
   trace.safetyCircuitPassed = auditedItems.every(item => !item.safetyGuardTriggered ||
     (item.verdict === "verify_evidence" && !item.defaultCheckedToCut));
@@ -354,10 +364,11 @@ export function auditStream(
       };
       try {
         await pipeline(emit, step => emit({ type: "step", step, message: messages[step] }), signal);
-      } catch {
-        if (!signal.aborted) emit({ type: "error", code: "AUDIT_FAILED", message: "审单未完成，请稍后重试或体验样单。" });
+      } catch (error) {
+        const message = error instanceof EmptyQuoteError ? error.message : "审单未完成，请稍后重试或体验样单。";
+        if (!signal.aborted) emit({ type: "error", code: "AUDIT_FAILED", message });
       } finally {
-        if (!cancellation.signal.aborted) controller.close();
+        try { controller.close(); } catch { /* The reader may already have cancelled. */ }
       }
     },
     cancel() { cancellation.abort(); },
@@ -371,7 +382,7 @@ const limit = 3_670_016;
 const invalid = () => Response.json({ code: "INVALID_REQUEST", message: "请检查车况信息并上传 1 至 3 页有效图片。" }, { status: 400 });
 const tooLarge = () => Response.json({ code: "PAYLOAD_TOO_LARGE", message: "图片总量过大，请压缩至 3.5 MB 以内。" }, { status: 413 });
 
-async function readBody(request: Request) {
+async function readBody(request: Request, allowOverride: boolean) {
   if (Number(request.headers.get("content-length")) > limit) return tooLarge();
   const reader = request.body?.getReader();
   if (!reader) return invalid();
@@ -388,7 +399,9 @@ async function readBody(request: Request) {
       }
       chunks.push(value);
     }
-    const parsed = AuditRequestSchema.safeParse(JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")));
+    const data = JSON.parse(Buffer.concat(chunks, bytes).toString("utf8"));
+    if (!allowOverride && data && typeof data === "object") delete data.modelOverride;
+    const parsed = AuditRequestSchema.safeParse(data);
     if (!parsed.success || parsed.data.images.some(image => !validImageUrl(image.dataUrl))) return invalid();
     return parsed.data;
   } catch {
@@ -409,6 +422,15 @@ export interface AuditDeps {
   gitSha?: string;
 }
 
+function allowsModelOverride(headers: Headers) {
+  if (process.env.QUOTERAZOR_ALLOW_MODEL_OVERRIDE === "1") return true;
+  const expected = process.env.QUOTERAZOR_EVAL_SECRET;
+  const supplied = headers.get("x-eval-secret");
+  if (!expected?.trim() || !supplied) return false;
+  const a = Buffer.from(expected), b = Buffer.from(supplied);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 function overrides(headers: Headers, body: AuditRequest["modelOverride"]) {
   return {
     stage1Provider: headers.get("x-stage1-provider") ?? body?.stage1Provider,
@@ -418,15 +440,41 @@ function overrides(headers: Headers, body: AuditRequest["modelOverride"]) {
   };
 }
 
+// Scrub the actual receipt before any SSE event, including short circuits.
+// Keep coordinates and reserve clean IDs across all pages.
+function redactReceipt(stage1: Stage1Output): Stage1Output {
+  const reserved = new Set(stage1.lineItems.map(line => line.id));
+  const lineItems = stage1.lineItems.map(line => {
+    let id = line.id;
+    if (scrubPiiText(id.normalize("NFKC"), { allowPartNumber: false }).piiFound) {
+      id = `audit-${line.seq}`;
+      while (reserved.has(id)) id += "-";
+      reserved.add(id);
+    }
+    const name = scrubText(line.rawName, true);
+    const rawName = name && name === line.rawName.normalize("NFKC").trim() ? line.rawName : name || "待核实项目";
+    return { ...line, id, rawName };
+  });
+  const detectedMeta = { ...stage1.detectedMeta };
+  for (const key of ["vehicleModelHint", "dealerName", "docNo", "docDate"] as const) {
+    if (detectedMeta[key] !== undefined) detectedMeta[key] = scrubText(detectedMeta[key], false);
+  }
+  detectedMeta.diagnosticNotes = detectedMeta.diagnosticNotes?.map(note => scrubText(note, false)).filter(Boolean);
+  const rejectionReason = stage1.rejectionReason && scrubText(stage1.rejectionReason, false);
+  return { ...stage1, rejectionReason, detectedMeta, lineItems };
+}
+
 export async function handleAuditRequest(request: Request, deps: AuditDeps = {}) {
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0].trim() || request.headers.get("x-real-ip") || "local";
+  const ip = ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]
+    .map(key => request.headers.get(key)?.split(",")[0].trim()).find(Boolean) || "local";
   const { allowed, retryAfterSec } = (deps.engineDeps?.rateLimit ?? defaultEngine.rateLimit)(ip);
   if (!allowed) return Response.json({ code: "RATE_LIMITED", message: "请求过于频繁，请稍后重试。" },
     { status: 429, headers: { "Retry-After": String(retryAfterSec) } });
-  const body = await readBody(request);
+  const allowOverride = allowsModelOverride(request.headers);
+  const body = await readBody(request, allowOverride);
   if (body instanceof Response) return body;
   const { images, vehicleContext } = body;
-  const override = overrides(request.headers, body.modelOverride);
+  const override = allowOverride ? overrides(request.headers, body.modelOverride) : undefined;
   if (!(deps.hasConfiguredModelKeys ?? hasConfiguredModelKeys)(override)) {
     return Response.json({ code: "NO_API_KEY", message: "未配置可用的审单模型，请先体验样单。", fallback: "/api/audit/sample" },
       { status: 503 });
@@ -435,12 +483,14 @@ export async function handleAuditRequest(request: Request, deps: AuditDeps = {})
   return auditStream(request, async (emit, step, signal) => {
     step(1);
     const model = (deps.resolveStage1Model ?? resolveStage1Model)(override);
-    const vision = await runStage1Vision({ images, vehicleContext, model, signal, generateObjectImpl: deps.stage1GenerateObjectImpl });
-    const { stage1 } = vision;
+    const { stage1: receipt, ...vision } = await runStage1Vision({
+      images, vehicleContext, model, signal, generateObjectImpl: deps.stage1GenerateObjectImpl,
+    });
+    const stage1 = redactReceipt(receipt);
     if (!stage1.isValidAutoQuote) {
       emit({
         type: "short_circuit", reason: "未识别到汽车维保工单，请上传清晰完整的汽车保养或常规维修报价单。",
-        stage1, trace: shortCircuitTrace(vision, model.displayModel, "skipped", deps.gitSha),
+        stage1, trace: shortCircuitTrace({ ...vision, stage1 }, model.displayModel, "skipped", deps.gitSha),
       });
       return;
     }
