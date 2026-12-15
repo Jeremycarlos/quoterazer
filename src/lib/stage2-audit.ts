@@ -52,18 +52,21 @@ type Context = AuditRequest["vehicleContext"];
 // Validate model decisions before applying the stricter post-guard schema.
 // Original names, totals, checkbox state, confidence and evidence provenance are server-owned.
 const fields = AuditedItemSchema.shape;
+const optionalString = z.string().nullish().transform(value => value ?? undefined);
+const optionalBool = z.boolean().nullish().transform(value => value ?? undefined);
 const decisionSchema = z.object({
   itemId: fields.itemId, verdict: fields.verdict, shortTag: fields.shortTag, plainReason: fields.plainReason,
-  isSafetyRelated: fields.isSafetyRelated.optional(), safetyGuardTriggered: fields.safetyGuardTriggered.optional(),
-  matchedStandardId: fields.matchedStandardId, symptomReason: fields.symptomReason,
+  isSafetyRelated: optionalBool, safetyGuardTriggered: optionalBool,
+  matchedStandardId: optionalString, symptomReason: optionalString,
   fairPriceMin: fields.fairPriceMin, fairPriceMax: fields.fairPriceMax,
-  evidenceSource: fields.evidenceSource, citationNote: fields.citationNote,
-  lawCodes: fields.lawCodes.default([]), evWarrantyTip: fields.evWarrantyTip,
+  evidenceSource: z.string().nullish().transform(value => value ?? "llm_estimate"),
+  citationNote: z.string().nullish().transform(value => value ?? ""),
+  lawCodes: fields.lawCodes.nullish().transform(value => value ?? []), evWarrantyTip: optionalString,
 });
 export const Stage2DecisionSchema = z.object({
   auditedItems: z.array(decisionSchema),
   negotiationScripts: Stage2OutputSchema.shape.negotiationScripts,
-  rebuttalCards: Stage2OutputSchema.shape.rebuttalCards,
+  rebuttalCards: Stage2OutputSchema.shape.rebuttalCards.nullish().transform(value => value ?? []),
 });
 type Decision = z.infer<typeof decisionSchema>;
 
@@ -307,8 +310,13 @@ export async function runStage2Audit({
   const candidates = stage1.lineItems.map((line, i): AuditedItem => {
     const id = safeLines[i].id;
     const decision = byId.get(id)!;
+    const fairPriceMin = Math.min(decision.fairPriceMin, decision.fairPriceMax);
+    const fairPriceMax = Math.max(decision.fairPriceMin, decision.fairPriceMax);
     const { item: match, tierRange } = matches[i];
-    const evidence = searchEvidence(input.liveSearchSnippets.filter(s => s.itemId === id).map(s => s.snippet), decision);
+    const evidence = searchEvidence(
+      input.liveSearchSnippets.filter(s => s.itemId === id).map(s => s.snippet),
+      { ...decision, fairPriceMin, fairPriceMax },
+    );
     const { rawName, quotedPrice, seq, ocrConfidence } = line;
     const range = tierRange ?? evidence.range;
     const evidenceSource = match ? "benchmark_kb" : evidence.count ? "live_search" : "llm_estimate";
@@ -325,8 +333,8 @@ export async function runStage2Audit({
       shortTag: clean(decision.shortTag), plainReason: clean(decision.plainReason),
       symptomReason: decision.symptomReason && clean(decision.symptomReason),
       evWarrantyTip: decision.evWarrantyTip && clean(decision.evWarrantyTip),
-      fairPriceMin: range?.fairMin ?? decision.fairPriceMin,
-      fairPriceMax: range?.fairMax ?? decision.fairPriceMax,
+      fairPriceMin: range?.fairMin ?? fairPriceMin,
+      fairPriceMax: range?.fairMax ?? fairPriceMax,
       evidenceSource, lawCodes: decision.lawCodes, citationNote,
       ...engine.confidence({
         ocrConfidence, matchedBenchmark: !!match,

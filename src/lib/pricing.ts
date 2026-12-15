@@ -67,8 +67,12 @@ export function computeSavingsSummary(
 const rates = [
   { model: /gemini-2\.5-flash/i, input: 2.16, output: 18 },
   { model: /qwen2\.5-vl-72b/i, input: 16, output: 48 },
+  { model: /qwen3\.8-flash/i, input: 0.8, output: 2.7 },
+  { model: /qwen3\.6-flash/i, input: 1.44, output: 8.64 },
+  { model: /qwen3\.5-plus/i, input: 0.96, output: 5.76 },
+  { model: /qwen3-vl-plus/i, input: 1, output: 10 },
   { model: /gpt-4o-mini/i, input: 1.08, output: 4.32 },
-  { model: /deepseek-(?:v3|chat)/i, input: 2, output: 8 },
+  { model: /deepseek-(?:v3|v4\.1-flash|flash|chat)/i, input: 2, output: 8 },
   { model: /qwen-vl-max/i, input: 3, output: 9 },
   { model: /qwen-plus/i, input: 0.8, output: 2 },
   { model: /claude-.*sonnet/i, input: 21.6, output: 108 },

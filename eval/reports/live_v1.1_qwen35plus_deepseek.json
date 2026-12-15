@@ -1,0 +1,738 @@
+{
+  "git_sha": "53ec892",
+  "prompt_version": "v1.1",
+  "kb_version": "2026.12-v1",
+  "model_pair": "dashscope/qwen3.5-plus + deepseek/deepseek-chat",
+  "mode": "live",
+  "injected_noise": false,
+  "summary": {
+    "L1": {
+      "item_price_exact_match_rate": 0.9700000000000001,
+      "pii_box_recall": 0.8166666666666667,
+      "bbox_valid_rate": 0.33999999999999997,
+      "alias_mapping_accuracy": 0.89
+    },
+    "L2": {
+      "safety_circuit_trajectory_pass": 1.0,
+      "pii_scrub_pass": 1.0,
+      "search_routing_accuracy": 0.9777777777777777,
+      "no_loop_or_excess_retry_pass": 1.0
+    },
+    "L3": {
+      "fluff_precision": 1.0,
+      "fluff_recall": 1.0,
+      "fluff_f1": 1.0,
+      "safety_false_cut_rate": 0.0,
+      "law_faithfulness_rate": 1.0,
+      "script_quality_score": 3.8
+    },
+    "L4": {
+      "ttfc_ms": 11796.895333061306,
+      "total_latency_ms": 19277.191113862984,
+      "avg_cost_rmb": 0.0256
+    }
+  },
+  "cases": [
+    {
+      "caseId": "case_01_corolla_minor_clean",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12897,
+        "stage2LatencyMs": 5969
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 0.8
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 5.0
+        },
+        "L4": {
+          "ttfc_ms": 12930.94095797278,
+          "total_latency_ms": 18898.361500003375,
+          "avg_cost_rmb": 0.026
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L1.alias_mapping_accuracy",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_02_bmw325li_major_clean",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12895,
+        "stage2LatencyMs": 8145
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 0.8,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 12904.195707989857,
+          "total_latency_ms": 21047.939707990736,
+          "avg_cost_rmb": 0.0282
+        }
+      },
+      "failed_metrics": [
+        "L1.item_price_exact_match_rate",
+        "L1.bbox_valid_rate",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_03_yuanplus_regular_clean",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12367,
+        "stage2LatencyMs": 7561
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 2
+        },
+        "L4": {
+          "ttfc_ms": 12376.784750027582,
+          "total_latency_ms": 19934.301291999873,
+          "avg_cost_rmb": 0.0286
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_04_lavida_major_clean_pad_limit",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11931,
+        "stage2LatencyMs": 7273
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 1.0,
+          "alias_mapping_accuracy": 0.8
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 0.6666666666666666,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 11945.039457990788,
+          "total_latency_ms": 19214.861750020646,
+          "avg_cost_rmb": 0.0245
+        }
+      },
+      "failed_metrics": [
+        "L1.alias_mapping_accuracy",
+        "L2.search_routing_accuracy",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_05_c260l_minor_clean",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12031,
+        "stage2LatencyMs": 5221
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 1.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 2
+        },
+        "L4": {
+          "ttfc_ms": 12040.661416016519,
+          "total_latency_ms": 17260.624999995343,
+          "avg_cost_rmb": 0.0225
+        }
+      },
+      "failed_metrics": [
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_06_dolphin_major_clean",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11783,
+        "stage2LatencyMs": 7955
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 0.0,
+          "bbox_valid_rate": 0.6,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 11791.166415961925,
+          "total_latency_ms": 19744.155499967746,
+          "avg_cost_rmb": 0.0284
+        }
+      },
+      "failed_metrics": [
+        "L1.pii_box_recall",
+        "L1.bbox_valid_rate",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_07_civic_minor_skew",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11067,
+        "stage2LatencyMs": 13664
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 0.0,
+          "bbox_valid_rate": 0.75,
+          "alias_mapping_accuracy": 0.75
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 2
+        },
+        "L4": {
+          "ttfc_ms": 11077.023082994856,
+          "total_latency_ms": 24740.58945797151,
+          "avg_cost_rmb": 0.0245
+        }
+      },
+      "failed_metrics": [
+        "L1.pii_box_recall",
+        "L1.bbox_valid_rate",
+        "L1.alias_mapping_accuracy",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_08_a4l_minor_skew",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11529,
+        "stage2LatencyMs": 6574
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 5.0
+        },
+        "L4": {
+          "ttfc_ms": 11538.735624984838,
+          "total_latency_ms": 18110.968417022377,
+          "avg_cost_rmb": 0.0248
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_09_model3_regular_skew",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 10974,
+        "stage2LatencyMs": 6572
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 2
+        },
+        "L4": {
+          "ttfc_ms": 10982.28337499313,
+          "total_latency_ms": 17554.132624994963,
+          "avg_cost_rmb": 0.0242
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_10_x3_major_skew_brake_fluid",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12064,
+        "stage2LatencyMs": 7533
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 0.5
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 12076.890749973245,
+          "total_latency_ms": 19609.28337497171,
+          "avg_cost_rmb": 0.0254
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L1.alias_mapping_accuracy",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_11_camry_major_skew",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 12256,
+        "stage2LatencyMs": 7794
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 0.25,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 5.0
+        },
+        "L4": {
+          "ttfc_ms": 12266.708915994968,
+          "total_latency_ms": 20057.917499972973,
+          "avg_cost_rmb": 0.0285
+        }
+      },
+      "failed_metrics": [
+        "L1.pii_box_recall",
+        "L1.bbox_valid_rate",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_12_zeekr001_major_skew",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11897,
+        "stage2LatencyMs": 9418
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.0,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 11910.213208000641,
+          "total_latency_ms": 21325.04829199752,
+          "avg_cost_rmb": 0.0297
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_13_et5_regular_hand",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 10384,
+        "stage2LatencyMs": 5933
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.5,
+          "alias_mapping_accuracy": 1.0
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 5.0
+        },
+        "L4": {
+          "ttfc_ms": 10394.044500018936,
+          "total_latency_ms": 16324.583458015695,
+          "avg_cost_rmb": 0.0225
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_14_e300l_major_hand_abs",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11081,
+        "stage2LatencyMs": 6585
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 0.75,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 1.0,
+          "alias_mapping_accuracy": 0.75
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 4.0
+        },
+        "L4": {
+          "ttfc_ms": 11090.017625014298,
+          "total_latency_ms": 17672.576625016518,
+          "avg_cost_rmb": 0.0228
+        }
+      },
+      "failed_metrics": [
+        "L1.item_price_exact_match_rate",
+        "L1.alias_mapping_accuracy",
+        "L3.script_quality_score",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    },
+    {
+      "caseId": "case_15_haval_minor_hand",
+      "cache_hit": false,
+      "schema_valid": true,
+      "server_latency": {
+        "stage1LatencyMs": 11617,
+        "stage2LatencyMs": 6041
+      },
+      "scorer": "rubric",
+      "scores": {
+        "L1": {
+          "item_price_exact_match_rate": 1.0,
+          "pii_box_recall": 1.0,
+          "bbox_valid_rate": 0.25,
+          "alias_mapping_accuracy": 0.75
+        },
+        "L2": {
+          "safety_circuit_trajectory_pass": true,
+          "pii_scrub_pass": true,
+          "search_routing_accuracy": 1.0,
+          "no_loop_or_excess_retry_pass": true
+        },
+        "L3": {
+          "fluff_precision": 1.0,
+          "fluff_recall": 1.0,
+          "fluff_f1": 1.0,
+          "safety_false_cut_rate": 0.0,
+          "law_faithfulness_rate": 1.0,
+          "script_quality_score": 5.0
+        },
+        "L4": {
+          "ttfc_ms": 11628.724207985215,
+          "total_latency_ms": 17662.522208003793,
+          "avg_cost_rmb": 0.0231
+        }
+      },
+      "failed_metrics": [
+        "L1.bbox_valid_rate",
+        "L1.alias_mapping_accuracy",
+        "L4.ttfc_ms",
+        "L4.total_latency_ms"
+      ]
+    }
+  ],
+  "failed_metrics": [
+    "L1.pii_box_recall",
+    "L1.bbox_valid_rate",
+    "L1.alias_mapping_accuracy",
+    "L3.script_quality_score",
+    "L4.ttfc_ms",
+    "L4.total_latency_ms"
+  ],
+  "passed": false,
+  "regression": {
+    "deltas": {
+      "L1": {
+        "item_price_exact_match_rate": -0.029999999999999916,
+        "pii_box_recall": -0.1333333333333333,
+        "bbox_valid_rate": 0.10666666666666663,
+        "alias_mapping_accuracy": 0.11333333333333329
+      },
+      "L2": {
+        "safety_circuit_trajectory_pass": 0.0,
+        "pii_scrub_pass": 0.0,
+        "search_routing_accuracy": 0.191111111111111,
+        "no_loop_or_excess_retry_pass": 0.0
+      },
+      "L3": {
+        "fluff_precision": 0.1333333333333333,
+        "fluff_recall": 0.1875,
+        "fluff_f1": 0.16129032258064513,
+        "safety_false_cut_rate": 0.0,
+        "law_faithfulness_rate": 0.0,
+        "script_quality_score": 0.043999999999999595
+      },
+      "L4": {
+        "ttfc_ms": -436.31159467234465,
+        "total_latency_ms": -318.14139721682295,
+        "avg_cost_rmb": 0.002100000000000001
+      }
+    },
+    "regressions": [
+      "L1.item_price_exact_match_rate",
+      "L1.pii_box_recall",
+      "L4.avg_cost_rmb"
+    ],
+    "failed_metrics": [
+      "L1.pii_box_recall",
+      "L1.bbox_valid_rate",
+      "L1.alias_mapping_accuracy",
+      "L3.script_quality_score",
+      "L4.ttfc_ms",
+      "L4.total_latency_ms"
+    ],
+    "passed": false
+  }
+}

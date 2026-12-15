@@ -12,7 +12,7 @@ const providers = {
   openrouter: { key: "OPENROUTER_API_KEY", stage1: "google/gemini-2.5-flash", stage2: "deepseek/deepseek-chat-v3-0324" },
   openai: { key: "OPENAI_API_KEY", stage1: "gpt-4o-mini", stage2: "gpt-4o-mini" },
   deepseek: { key: "DEEPSEEK_API_KEY", stage1: "", stage2: "deepseek-chat" },
-  dashscope: { key: "DASHSCOPE_API_KEY", stage1: "qwen-vl-max", stage2: "qwen-plus" },
+  dashscope: { key: "DASHSCOPE_API_KEY", stage1: "qwen3.5-plus", stage2: "qwen3.8-flash" },
   "openai-compatible": { key: "OPENAI_API_KEY", stage1: "gpt-4o-mini", stage2: "gpt-4o-mini" },
 };
 type Provider = keyof typeof providers;
@@ -65,6 +65,20 @@ export function hasConfiguredModelKeys(override?: Override): boolean {
   return Boolean(settings("stage1", override) && settings("stage2", override));
 }
 
+function dashscopeFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
+  if (typeof init?.body === "string") {
+    try {
+      const payload = JSON.parse(init.body) as Record<string, unknown>;
+      if (payload && typeof payload === "object" && !("enable_thinking" in payload)) {
+        return globalThis.fetch(input, { ...init, body: JSON.stringify({ ...payload, enable_thinking: false }) });
+      }
+    } catch {
+      // Leave non-JSON bodies untouched.
+    }
+  }
+  return globalThis.fetch(input, init);
+}
+
 function resolve(stage: Stage, override: Override): ResolvedModel {
   const config = settings(stage, override);
   if (!config) throw new Error("未配置有效的审单模型或密钥");
@@ -72,7 +86,7 @@ function resolve(stage: Stage, override: Override): ResolvedModel {
   const model = provider === "google"
     ? createGoogleGenerativeAI({ apiKey, ...(baseURL ? { baseURL } : {}) })(modelId)
     : wrapLanguageModel({
-        model: createOpenAI({ apiKey, baseURL }).chat(modelId),
+        model: createOpenAI({ apiKey, baseURL, ...(provider === "dashscope" ? { fetch: dashscopeFetch } : {}) }).chat(modelId),
         // Retain the SDK's Zod validation but use json_object on the wire.
         // Some gateways reject json_schema even with strict validation off.
         middleware: {

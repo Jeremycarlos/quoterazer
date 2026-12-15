@@ -730,8 +730,8 @@ test("copying the environment template keeps automatic model selection and overr
   const template = parseEnv(readFileSync(new URL("../../../.env.example", import.meta.url), "utf8"));
   assert.ok(!Object.keys(template).some(key => key.startsWith("QUOTERAZOR_")));
   isolatedEnv({ ...template, DASHSCOPE_API_KEY: "placeholder" });
-  assert.equal(resolveStage1Model().modelId, "qwen-vl-max");
-  assert.equal(resolveStage2Model().modelId, "qwen-plus");
+  assert.equal(resolveStage1Model().modelId, "qwen3.5-plus");
+  assert.equal(resolveStage2Model().modelId, "qwen3.8-flash");
 });
 
 test("only explicitly authorized requests can select providers or models", async () => {
@@ -882,4 +882,44 @@ test("multiple independent prices in one snippet cannot corroborate a single quo
     const audit = await completed(await handleAuditRequest(request(), deps));
     assert.equal(audit.stage2.auditedItems[0].evidenceSource, source, snippet);
   }
+});
+
+test("Stage 2 rejects null price bounds and normalizes reversed bounds before matching search quotes", async () => {
+  const { stage1, stage2 } = structuredClone(SAMPLES.corolla);
+  stage1.lineItems[0].rawName = "排气管支架";
+  stage1.lineItems[0].quotedPrice = 300;
+  const reversed = structuredClone(stage2);
+  Object.assign(reversed.auditedItems[0], { verdict: "negotiate_or_diy", fairPriceMin: 140, fairPriceMax: 110 });
+  const deps = mocks(stage1, reversed);
+  deps.searchImpl = async () => ({ degraded: false, snippets: ["配件加安装 120元", "门店实付 ¥125"] });
+  const result = await completed(await handleAuditRequest(request(), deps));
+  assert.equal(result.stage2.auditedItems[0].evidenceSource, "live_search");
+  assert.equal(result.stage2.auditedItems[0].confidence, "high");
+  assert.equal(result.stage2.auditedItems[0].fairPriceMin, 120);
+  assert.equal(result.stage2.auditedItems[0].fairPriceMax, 125);
+
+  const missingPrices = structuredClone(stage2) as unknown as { auditedItems: Record<string, unknown>[] };
+  missingPrices.auditedItems[0].verdict = "negotiate_or_diy";
+  missingPrices.auditedItems[0].fairPriceMin = null;
+  missingPrices.auditedItems[0].fairPriceMax = null;
+  const stream = await events(await handleAuditRequest(request(), mocks(stage1, missingPrices)));
+  assert.equal(stream.at(-1)?.type, "error");
+});
+
+test("Stage 1 downgrades boxConfidence when distinct rows severely overlap on the same page", async () => {
+  const quote = structuredClone(SAMPLES.corolla.stage1);
+  quote.lineItems[0].box2d = [420, 60, 950, 930];
+  quote.lineItems[1].box2d = [470, 60, 950, 930];
+  quote.lineItems[0].boxConfidence = 0.99;
+  quote.lineItems[1].boxConfidence = 0.99;
+  quote.lineItems[2].box2d = [960, 60, 985, 930];
+  quote.lineItems[2].boxConfidence = 0.96;
+  quote.lineItems = quote.lineItems.slice(0, 3);
+  const { stage1 } = await runStage1Vision({
+    ...body, model: mockModel,
+    generateObjectImpl: async () => ({ object: quote, usage: { inputTokens: 100, outputTokens: 50 } }),
+  });
+  assert.ok(stage1.lineItems[0].boxConfidence < 0.6);
+  assert.ok(stage1.lineItems[1].boxConfidence < 0.6);
+  assert.equal(stage1.lineItems[2].boxConfidence, 0.96);
 });
