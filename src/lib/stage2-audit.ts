@@ -21,7 +21,7 @@ import { EmptyQuoteError, runStage1Vision, validImageUrl, type VisionResult } fr
 
 const MAX_LIVE_SEARCH_ITEMS = 8;
 const LIVE_BUDGET_MS = 55_000;
-const MODEL_BUDGET_MS = 25_000;
+const MODEL_BUDGET_MS = 32_000;
 const SEARCH_BUDGET_MS = 5_000;
 
 // Abort the work, not the SSE stream. Bound the wait even if a provider ignores cancellation.
@@ -539,6 +539,11 @@ function redactReceipt(stage1: Stage1Output) {
   for (const key of ["vehicleModelHint", "dealerName", "docNo", "docDate"] as const) {
     if (detectedMeta[key] !== undefined) detectedMeta[key] = scrubText(detectedMeta[key], false);
   }
+  // Drop misclassified personal salutation names (e.g., "某某先生") from dealerName.
+  if (detectedMeta.dealerName && /(?:先生|女士|小姐)$/.test(detectedMeta.dealerName) &&
+      !/(?:公司|中心|修理厂|维修|服务|汽车|4s|门店|车行)/i.test(detectedMeta.dealerName)) {
+    delete detectedMeta.dealerName;
+  }
   detectedMeta.diagnosticNotes = detectedMeta.diagnosticNotes?.map(note => scrubText(note, false)).filter(Boolean);
   const rejectionReason = stage1.rejectionReason && scrubText(stage1.rejectionReason, false);
   return { stage1: { ...stage1, rejectionReason, detectedMeta, lineItems }, preRedactedSafetyIds, preRedactedUnattributedAlert };
@@ -580,9 +585,17 @@ export async function handleAuditRequest(request: Request, deps: AuditDeps = {})
       }));
     const { stage1, preRedactedSafetyIds, preRedactedUnattributedAlert } = redactReceipt(receipt);
     if (!stage1.isValidAutoQuote) {
+      const rawReason = stage1.rejectionReason ?? "";
+      const safeReason = /购车|贷款|金融/.test(rawReason)
+        ? "当前为购车预算或金融方案单（V2 规划功能），初版支持汽车保养与常规维修报价单。"
+        : /事故|全损|解体|大修/.test(rawReason)
+          ? "当前为重大事故全损或发动机/变速箱解体大修单，暂不在初版常规维保核价范围内。"
+          : "未识别到汽车维保工单，请上传清晰完整的汽车保养或常规维修报价单。";
       emit({
-        type: "short_circuit", reason: "未识别到汽车维保工单，请上传清晰完整的汽车保养或常规维修报价单。",
-        stage1, trace: shortCircuitTrace({ ...vision, stage1 }, model.displayModel, "skipped", deps.gitSha),
+        type: "short_circuit",
+        reason: safeReason,
+        stage1: { ...stage1, rejectionReason: safeReason },
+        trace: shortCircuitTrace({ ...vision, stage1: { ...stage1, rejectionReason: safeReason } }, model.displayModel, "skipped", deps.gitSha),
       });
       return;
     }

@@ -668,3 +668,9 @@ test("compound services only match a whole package alias", () => {
   }
   assert.equal(matchBenchmarkItem("空气滤芯+空调滤芯", "mainstream_ice").standardId, "dual_filter");
 });
+
+test("real 4S carbon and fuel cleaning keywords match targeted services without capturing unrelated packages", () => {
+  assert.equal(matchBenchmarkItem("干冰+机舱清洗 4缸（Q3活动/集采）", "luxury_bba", "package").standardId, "engine_carbon_clean");
+  assert.equal(matchBenchmarkItem("燃油系统养护（集采）(YH2)：1600元", "luxury_bba", "package").standardId, "engine_carbon_clean");
+  assert.equal(matchBenchmarkItem("干冰清洗底盘防锈套餐", "mainstream_ice", "package").matched, false);
+});

@@ -17,7 +17,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
   const {
     theme, setTheme, screen, sampleKey, vehicleContext, activePages, activeResult, summary,
     startLiveAudit, startSampleAudit, handleStageAction, activeUtility, setActiveUtility,
-    openCapture, captureSheet, closeUtility, showToast, demoPasscode, setDemoPasscode,
+    openCapture, captureOpen, closeUtility, showToast, demoPasscode, setDemoPasscode,
   } = workflow;
   const goHome = () => handleStageAction("home");
   const trySample = () => startSampleAudit(sampleKey);
@@ -72,9 +72,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
               onClick={() => activePages.length ? startLiveAudit(activePages) : trySample()}>
               {workflow.scanPasscodeError ? "验证口令并开始审单" : "重试"}
             </button>
-            <button type="button" className="ms-close" onClick={() => openCapture(captureSheet.source)}>
-              {captureSheet.source === "document" ? "重新导入文档" : "重新拍单"}
-            </button>
+            <button type="button" className="ms-close" onClick={openCapture}>重新拍单</button>
             {activePages.length > 0 && <button type="button" className="ms-close" onClick={trySample}>体验示例单</button>}
           </div>
         </div>
@@ -82,7 +80,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
         : <LaserScanTransition step={workflow.scanStep} sampleKey={sampleKey} pages={activePages}
           stage1={workflow.stage1Preview} auditedItems={workflow.scanAuditedItems}
           shortCircuitReason={workflow.shortCircuitReason}
-          onRetry={() => openCapture(captureSheet.source)} onTrySample={trySample} />}
+          onRetry={openCapture} onTrySample={trySample} />}
     </>}
 
     {screen === "report" && activeResult && summary && <>
@@ -90,7 +88,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
         <span className="doc-stage mr-auto" role="status">
           {isMismatchDemo ? "合计偏差演练" : workflow.isSampleFallback ? "脱敏样单体验" : "实时审单"}
         </span>
-        <button type="button" className="icon-pill-btn" onClick={() => openCapture("camera")}>
+        <button type="button" className="icon-pill-btn" onClick={openCapture}>
           <Camera size={13} aria-hidden="true" />拍单
         </button>
         <button type="button" className="icon-pill-btn" onClick={() => setActiveUtility("rebuttal")}>
@@ -114,7 +112,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
         stage2={activeResult.stage2} />
     </>}
 
-    <CaptureSheet {...captureSheet} onClose={workflow.closeCapture} sampleKey={sampleKey}
+    <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} sampleKey={sampleKey}
       passcodeRequired={showPasscodePrompt} demoPasscode={demoPasscode} onDemoPasscodeChange={setDemoPasscode}
       onSubmitPages={startLiveAudit} onTrySample={startSampleAudit} />
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />

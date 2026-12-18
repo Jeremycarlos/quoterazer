@@ -309,7 +309,7 @@ const prototypeStyles = `
   flex-shrink: 0;
 }
 
-/* De-duplicated 4-Icon Utility Grid (Zero overlap with Camera FAB!) */
+/* De-duplicated 3-Icon Utility Grid (Zero overlap with Camera FAB!) */
 .qr-stage .action-grid {
   margin: 0 14px 12px;
   background: var(--bg-surface);
@@ -317,7 +317,7 @@ const prototypeStyles = `
   border-radius: 14px;
   padding: 13px 8px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
 }
 .qr-stage .action-cell {

@@ -1,12 +1,11 @@
 "use client";
 
-import { CalendarDays, Camera, ChevronRight, DollarSign, File, FileUp, House, Search, Settings, Shield, ShieldCheck } from "lucide-react";
+import { CalendarDays, Camera, ChevronRight, DollarSign, File, House, Search, Settings, Shield, ShieldCheck } from "lucide-react";
 import { SAMPLE_META, SAMPLES } from "../../data/samples";
 import { useState } from "react";
 import type { AuditRequest, AuditSampleKey, MaintenanceStage, VehicleTier, Verdict } from "@/types/audit";
 
 export type VehicleContext = AuditRequest["vehicleContext"];
-export type CaptureSource = "camera" | "document";
 export type HomeUtility = "cycle" | "price" | "garage" | "rebuttal";
 
 export const stageLabels: Record<MaintenanceStage, string> = {
@@ -43,7 +42,7 @@ export interface HomeDashboardProps {
   vehicleContext?: VehicleContext;
   sampleKey?: AuditSampleKey;
   recentQuotes?: readonly RecentQuote[];
-  onCapture: (source: CaptureSource) => void;
+  onCapture: () => void;
   onOpenUtility: (sheet: HomeUtility) => void;
   onOpenSample: (key: AuditSampleKey, withScan: boolean) => void;
   onOpenRecent?: (id: string) => void;
@@ -93,7 +92,6 @@ export function HomeDashboard({
   const context = vehicleContext ?? SAMPLE_META[sampleKey].vehicleContext;
   const [budgetHint, setBudgetHint] = useState(false);
   const actions = [
-    { Icon: FileUp, label: "文档导入", action: () => onCapture("document"), title: "导入 PDF 或电子报价单" },
     { Icon: CalendarDays, label: "保养周期查", action: () => onOpenUtility("cycle") },
     { Icon: Search, label: "单项比价查", action: () => onOpenUtility("price") },
     { Icon: DollarSign, label: "购车预算", action: () => {
@@ -122,9 +120,9 @@ export function HomeDashboard({
         <span className="garage-btn">切车型</span>
       </button>
       <div className="action-grid">
-        {actions.map(({ Icon, label, action, ...rest }, i) => <button key={label} type="button" className="action-cell" onClick={action} {...rest}>
-          {i === 3 && <span className="v2-tag">V2</span>}
-          <span className={`action-icon ${i === 0 ? "accent" : ""}`} style={{ opacity: i === 3 ? 0.6 : undefined }}>
+        {actions.map(({ Icon, label, action }, i) => <button key={label} type="button" className="action-cell" onClick={action}>
+          {i === 2 && <span className="v2-tag">V2</span>}
+          <span className={`action-icon ${i === 0 ? "accent" : ""}`} style={{ opacity: i === 2 ? 0.6 : undefined }}>
             <Icon size={19} aria-hidden="true" />
           </span>
           <span className="action-label">{label}</span>
@@ -152,7 +150,7 @@ export function HomeDashboard({
         <House size={18} aria-hidden="true" />首页
       </button>
       <button type="button" className="tab-item" onClick={() => onOpenSample(sampleKey, false)}><File size={18} aria-hidden="true" />审单</button>
-      <div className="fab-slot"><button type="button" className="camera-fab" aria-label="拍照 / 连拍 / 相册选图" onClick={() => onCapture("camera")}><Camera size={24} strokeWidth={2.1} aria-hidden="true" /></button></div>
+      <div className="fab-slot"><button type="button" className="camera-fab" aria-label="拍照或选择报价单照片" onClick={onCapture}><Camera size={24} strokeWidth={2.1} aria-hidden="true" /></button></div>
       <button type="button" className="tab-item" onClick={() => onOpenUtility("rebuttal")}><Shield size={18} aria-hidden="true" />反击库</button>
       <button type="button" className="tab-item" onClick={() => onOpenUtility("garage")}><Settings size={18} aria-hidden="true" />车况</button>
     </nav>

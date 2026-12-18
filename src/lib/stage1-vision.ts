@@ -16,9 +16,13 @@ function normalizeStage1Raw(raw: unknown, pageCount: number): unknown {
     const row = stripNulls(item) as Record<string, unknown>;
     return pageCount === 1 && row.pageIndex === undefined ? { ...row, pageIndex: 0 } : row;
   };
+  const meta = stripNulls(obj.detectedMeta);
+  const detectedMeta = meta && typeof meta === "object" && !Array.isArray(meta) && obj.isValidAutoQuote === true
+    ? { ...(meta as Record<string, unknown>), pageCount }
+    : meta;
   return {
     ...obj,
-    detectedMeta: stripNulls(obj.detectedMeta),
+    detectedMeta,
     privacyBoxes: Array.isArray(obj.privacyBoxes) ? obj.privacyBoxes.map(fillPage) : obj.privacyBoxes,
     lineItems: Array.isArray(obj.lineItems) ? obj.lineItems.map(fillPage) : obj.lineItems,
   };

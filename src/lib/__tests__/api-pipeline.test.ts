@@ -152,7 +152,7 @@ test("a stalled upload cannot outlive the live audit budget", async t => {
   assert.equal((await pending).status, 408);
 });
 
-test("live timeouts cap both models at 25s, degrade search at 5s and reserve the final 5s for SSE", async t => {
+test("live timeouts cap both models at 32s, degrade search at 5s and reserve the final 5s for SSE", async t => {
   t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
   for (const stage of ["vision", "search", "audit", "remaining"]) {
     const deps = mocks();
@@ -164,8 +164,8 @@ test("live timeouts cap both models at 25s, degrade search at 5s and reserve the
       aborted = !early && signal?.aborted === true;
     }
     deps.stage1GenerateObjectImpl = async ({ abortSignal }) => {
-      if (stage === "vision") exceed(abortSignal, 25_000);
-      if (stage === "remaining") t.mock.timers.tick(24_000);
+      if (stage === "vision") exceed(abortSignal, 32_000);
+      if (stage === "remaining") t.mock.timers.tick(30_000);
       return { object: SAMPLES.corolla.stage1 };
     };
     deps.searchImpl = async ({ signal }) => {
@@ -174,8 +174,8 @@ test("live timeouts cap both models at 25s, degrade search at 5s and reserve the
       return { snippets: ["迟到的报价110元"], degraded: false };
     };
     deps.stage2GenerateObjectImpl = async ({ abortSignal }) => {
-      if (stage === "audit") exceed(abortSignal, 25_000);
-      if (stage === "remaining") exceed(abortSignal, 22_000);
+      if (stage === "audit") exceed(abortSignal, 32_000);
+      if (stage === "remaining") exceed(abortSignal, 16_000);
       return { object: SAMPLES.corolla.stage2 };
     };
     // Account for 5s of request handling outside provider calls.
@@ -959,4 +959,34 @@ test("optional demo passcode gates live audit before body parsing while keeping 
   assert.equal(fifth.status, 401);
   const sixth = await handleAuditRequest(request(body, { "x-demo-passcode": "bad-6" }), deps);
   assert.equal(sixth.status, 429);
+});
+
+test("Stage 1 normalizes uploaded pageCount before schema validation and scrubs personal names from dealerName and rejection reasons", async () => {
+  const twoPageQuote = structuredClone(SAMPLES.corolla.stage1);
+  twoPageQuote.detectedMeta.pageCount = 1;
+  twoPageQuote.lineItems[0].pageIndex = 1;
+  twoPageQuote.lineItems[1].pageIndex = 0;
+  twoPageQuote.lineItems = twoPageQuote.lineItems.slice(0, 2);
+  twoPageQuote.detectedMeta.dealerName = "辛战锋先生";
+  const vision = await runStage1Vision({
+    images: [image, image], vehicleContext: SAMPLE_META.corolla.vehicleContext, model: mockModel,
+    generateObjectImpl: async () => ({ object: twoPageQuote, usage: { inputTokens: 100, outputTokens: 50 } }),
+  });
+  assert.equal(vision.stage1.detectedMeta.pageCount, 2);
+
+  const personalRejection = {
+    isValidAutoQuote: false,
+    rejectionReason: "此照片是张三先生的身份证，不是报价单",
+    detectedMeta: {}, privacyBoxes: [], lineItems: [],
+  };
+  const rejectedStream = await events(await handleAuditRequest(request(), mocks(personalRejection)));
+  const shortCircuit = rejectedStream.at(-1);
+  assert.ok(shortCircuit?.type === "short_circuit");
+  assert.ok(!shortCircuit.reason.includes("张三"));
+  assert.ok(!shortCircuit.stage1?.rejectionReason?.includes("张三"));
+
+  const singleQuote = structuredClone(SAMPLES.corolla.stage1);
+  singleQuote.detectedMeta.dealerName = "辛战锋先生";
+  const audited = await completed(await handleAuditRequest(request(), mocks(singleQuote)));
+  assert.equal(audited.stage1.detectedMeta.dealerName, undefined);
 });

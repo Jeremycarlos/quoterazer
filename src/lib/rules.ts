@@ -33,7 +33,7 @@ const aliases = benchmarks.items.flatMap(item =>
 
 const keywords: Record<string, RegExp> = {
   throttle_clean: /节气门.*(?:雾化|清洗|清洁|除碳|除胶)$/,
-  engine_carbon_clean: /(?:缸内|燃烧室|发动机|引擎|进气道|油路).*(?:spa|除碳|除积碳|积碳清洗)$/,
+  engine_carbon_clean: /(?:(?:缸内|燃烧室|发动机|引擎|进气道|油路).*(?:spa|除碳|除积碳|积碳清洗)$|^(?:干冰|机舱|燃烧室)(?:机舱)?清洗(?:\d+缸)?(?:[a-z]{1,4}\d{0,4}|q[1-4]活动|活动|集采|\d+元)*$|^燃油系统(?:深度)?(?:养护|清洗)(?:[a-z]{1,4}\d{0,4}|q[1-4]活动|活动|集采|\d+元)*$)/,
   engine_internal_flush: /(?:发动机|引擎)(?:内部|润滑系统)?(?:深度)?(?:清洗|清洁|冲洗)$/,
   ev_deep_diagnostic: /三电.*(?:高压|深度|高级).*(?:调试|检测|诊断)$/,
   ac_deodorize: /(?:空调|蒸发箱).*(?:除味|杀菌|消毒)$/,
@@ -71,7 +71,10 @@ export function matchBenchmarkItem(
     name.endsWith(entry.name) || base.endsWith(entry.name) || aliasBase.endsWith(entry.name)
   );
   // Allow labor annotations, but never price a bundle from its last component.
-  const description = rawName.normalize("NFKC").replace(/\s+/g, "").replace(/[+/、及与含](?:更换)?工时费?/g, "");
+  const description = rawName.normalize("NFKC").replace(/\s+/g, "")
+    .replace(/[+/、及与含](?:更换)?工时费?/g, "")
+    .replace(/[（(][^()（）]*(?:活动|集采)[^()（）]*[）)]/g, "")
+    .replace(/干冰[+＋]机舱清洗/g, "干冰机舱清洗");
   if (/[+/、及与含]/.test(description) && alias?.name !== name && alias?.name !== base.replace(/^更换/, "")) {
     return miss;
   }

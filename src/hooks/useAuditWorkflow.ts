@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_META } from "../../data/samples";
 import { computeAuditSummary, formatMoney, type AuditReviewState, type AuditReviewSummary } from "@/components/DraggableAuditDrawer";
-import { mileageText, type CaptureSource, type HomeUtility, type RecentQuote, type VehicleContext } from "@/components/HomeDashboard";
+import { mileageText, type HomeUtility, type RecentQuote, type VehicleContext } from "@/components/HomeDashboard";
 import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
 import type { PreparedPage } from "@/lib/image-prep";
@@ -102,7 +102,7 @@ export function useAuditWorkflow() {
   const [auditId, setAuditId] = useState("");
   const [mismatch, setMismatch] = useState<ReturnType<typeof simulateMismatch>>(null);
   const [fallbackMode, setFallbackMode] = useState(false);
-  const [captureSheet, setCaptureSheet] = useState<{ open: boolean; source: CaptureSource }>({ open: false, source: "camera" });
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [activeUtility, setActiveUtility] = useState<HomeUtility | null>(null);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
@@ -147,12 +147,12 @@ export function useAuditWorkflow() {
     setActiveUtility(null);
   }
 
-  function openCapture(source: CaptureSource) {
-    setCaptureSheet({ open: true, source });
+  function openCapture() {
+    setCaptureOpen(true);
   }
 
   function closeCapture() {
-    setCaptureSheet(previous => ({ ...previous, open: false }));
+    setCaptureOpen(false);
   }
 
   function closeSheets() {
@@ -329,7 +329,7 @@ export function useAuditWorkflow() {
     isSampleFallback: activeResult?.isSampleFallback ?? false,
     fallbackMode, setFallbackMode, suspectItemId: mismatch?.suspectItemId,
     review, updateReview, summary, recentQuotes, openRecent,
-    captureSheet, openCapture, closeCapture, activeUtility, setActiveUtility, closeUtility,
+    captureOpen, openCapture, closeCapture, activeUtility, setActiveUtility, closeUtility,
     teleprompterOpen, setTeleprompterOpen, shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,
   };
