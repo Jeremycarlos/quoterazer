@@ -4,9 +4,12 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, ty
 import { Check, ChevronDown, Clipboard, Download, X } from "lucide-react";
 import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../data/samples";
 import type { AuditSampleKey, FinalAuditResult, Stage2Output, VehicleTier } from "@/types/audit";
-import { cycleGuideParts, reportVehicle } from "@/lib/audit-review";
-import { formatMoney, netSavingsText, VerdictBadge, type AuditReviewSummary } from "./DraggableAuditDrawer";
-import { mileageText, previewMaintenanceStage, stageLabels, type VehicleContext } from "./HomeDashboard";
+import {
+  buildDynamicRebuttals, buildTeleprompterScript, cycleGuideParts, formatMoney, inferVehicleTierFromModel, reportVehicle,
+  teleprompterStatus, type DetectedVehicle, type DetectionUsage, type RebuttalCard as Rebuttal, type TeleprompterSummary, type TeleprompterTone,
+} from "@/lib/audit-review";
+import { netSavingsText, VerdictBadge, type AuditReviewSummary } from "./DraggableAuditDrawer";
+import { mileageText, previewMaintenanceStage, stageLabels, tierLabels, type VehicleContext } from "./HomeDashboard";
 
 export interface SheetProps {
   open: boolean;
@@ -14,8 +17,8 @@ export interface SheetProps {
 }
 
 export function SheetFrame({
-  open, onClose, title, closeLabel = "关闭", fromTop = false, children,
-}: SheetProps & { title: string; closeLabel?: string; fromTop?: boolean; children: ReactNode }) {
+  open, onClose, title, closeLabel = "关闭", fromTop = false, dismissOnBackdrop = true, children,
+}: SheetProps & { title: string; closeLabel?: string; fromTop?: boolean; dismissOnBackdrop?: boolean; children: ReactNode }) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
@@ -29,7 +32,7 @@ export function SheetFrame({
   function handleKeys(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape") {
       event.stopPropagation();
-      onClose();
+      if (dismissOnBackdrop) onClose();
     }
     if (event.key !== "Tab") return;
     const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>(
@@ -45,7 +48,7 @@ export function SheetFrame({
 
   if (!open) return null;
   return <div className={`sheet-mask open ${fromTop ? "qr-pm-mask" : ""}`} onClick={event => {
-    if (event.target === event.currentTarget) onClose();
+    if (dismissOnBackdrop && event.target === event.currentTarget) onClose();
   }}>
     <section className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialog} onKeyDown={handleKeys}>
       <header className="ms-head">
@@ -87,8 +90,6 @@ function CopyButton({ value, label = "复制", primary = false }: { value: strin
   </button>;
 }
 
-type Rebuttal = Stage2Output["rebuttalCards"][number];
-
 function RebuttalCard({ card, first, copy }: { card: Rebuttal; first: boolean; copy?: boolean }) {
   return <details className="reb-card" open={first || undefined}>
     <summary><span>{card.advisorClaim}</span><ChevronDown size={13} className="shrink-0" aria-hidden="true" /></summary>
@@ -103,44 +104,23 @@ function RebuttalCard({ card, first, copy }: { card: Rebuttal; first: boolean; c
 }
 
 const tones = [["gentle", "温和体面"], ["insider", "礼貌内行"], ["firmLegal", "法规硬刚"]] as const;
-type Tone = typeof tones[number][0];
-
-function makeScript(summary: AuditReviewSummary, tone: Tone) {
-  const describe = (items: AuditReviewSummary["items"]) => items.map(item =>
-    `「${item.rawName}」（${formatMoney(item.price)}）`).join("、");
-  if (summary.symptomActive) {
-    const request = {
-      gentle: "师傅您好，车子有异常，麻烦帮我逐项确认原因。",
-      insider: "车辆有异常症状，请逐项说明与症状的关联，并对照手册核实保养周期。",
-      firmLegal: "车辆有异常症状，请逐项提供书面检测依据和费用明细。",
-    };
-    return `${request[tone]}针对${describe(summary.items)}，请先出示故障码截图或实测数据，核实后我再确认施工项目。`;
-  }
-  const keep = describe(summary.kept.filter(item => item.verdict !== "verify_evidence")) || "经确认的基础项目";
-  const cut = describe(summary.checked.filter(item => item.verdict !== "verify_evidence"));
-  const verify = describe(summary.items.filter(item => item.verdict === "verify_evidence"));
-  const evidence = verify ? `${verify}请先给我看手册要求和实测数据，核实后再决定是否施工。` : "";
-  if (!summary.checked.length && !verify) return "当前未勾选删减项，在清单勾选拟调整项目后，此处实时生成现场话术。";
-  const adjustment = cut ? `${cut}这次先取消。` : "";
-  const diy = summary.checked.some(item => item.verdict === "negotiate_or_diy")
-    ? "勾选的自购耗材我会核对规格后另购。" : "";
-  if (tone === "gentle") return `师傅您好，今天先保留${keep}。${adjustment}${evidence}麻烦按确认后的项目重打单，谢谢！`;
-  if (tone === "insider") return `请按手册和当前里程保留${keep}。${adjustment}${diy}${evidence}麻烦重打确认单。`;
-  return `我授权保留${keep}。${adjustment}${evidence}若涉及质保争议，请按《家用汽车产品修理更换退货责任规定》第三十二条和《机动车维修管理规定》第五条说明依据，商业质保请出示对应协议。`;
-}
 
 export function TeleprompterSheet({ summary, rebuttalCards, ...sheet }: SheetProps & {
-  summary: AuditReviewSummary; rebuttalCards: readonly Rebuttal[];
+  summary: TeleprompterSummary; rebuttalCards: readonly Rebuttal[];
 }) {
-  const [tone, setTone] = useState<Tone>("gentle");
-  const text = makeScript(summary, tone);
-  const cards = summary.symptomActive ? [] : rebuttalCards;
+  const [tone, setTone] = useState<TeleprompterTone>("gentle");
+  if (!sheet.open) return null;
+  const text = buildTeleprompterScript(summary, tone);
+  const cards = buildDynamicRebuttals(summary, rebuttalCards);
   return <SheetFrame {...sheet} title="现场沟通提词器">
     <Segments options={tones} value={tone} onChange={setTone} label="话术语气" />
+    <p role="status" className="tabular mb-2 w-fit rounded-full bg-[var(--verify-bg)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--verify)]">
+      {teleprompterStatus(summary)}
+    </p>
     <div className="script-tele">{text}</div>
-    <CopyButton primary value={text} label={summary.symptomActive ? "复制索证话术" : "一键复制 / 照读砍价话术"} />
+    <CopyButton primary value={text} label={summary.symptomActive ? "复制索证话术" : "复制现场话术"} />
     {cards.length > 0 && <h3 className="mt-3.5 text-[11.5px] font-semibold text-[var(--ink-3)]">顾问常见恐吓 1 句话反击</h3>}
-    {cards.map((card, i) => <RebuttalCard key={card.advisorClaim} card={card} first={i === 0} />)}
+    {cards.map((card, i) => <RebuttalCard key={card.advisorClaim} card={card} first={i === 0} copy />)}
   </SheetFrame>;
 }
 
@@ -215,14 +195,31 @@ export function PriceLookupSheet(sheet: SheetProps) {
 
 export interface GarageSheetProps extends SheetProps {
   vehicleContext: VehicleContext;
+  pendingAudit?: boolean;
+  detectedVehicle?: DetectedVehicle;
   onSave: (vehicleContext: VehicleContext, sampleKey?: AuditSampleKey) => void;
 }
 
-function GarageForm({ vehicleContext, onSave, onClose }: GarageSheetProps) {
-  const [name, setName] = useState(vehicleContext.vehicleModelHint ?? "");
-  const [mileage, setMileage] = useState(String(vehicleContext.mileageKm));
-  const [age, setAge] = useState(String(vehicleContext.vehicleAgeYears));
-  const [tier, setTier] = useState(vehicleContext.vehicleTier);
+function detectionStatus(vehicle?: DetectedVehicle) {
+  if (!vehicle) return "正在从报价单自动识别车型与里程…";
+  const details = [
+    vehicle.vehicleModelHint, mileageText(vehicle.mileageKm, vehicle.vehicleAgeYears),
+    vehicle.vehicleTier && tierLabels[vehicle.vehicleTier],
+  ].filter(Boolean).join(" · ");
+  return details ? `已自动识别：${details}（缺失项请确认或补填）` : "未能自动识别车况，请手动填写并确认。";
+}
+
+function GarageForm({ vehicleContext, onSave, pendingAudit, detectedVehicle }: GarageSheetProps) {
+  // Undefined means untouched. Even a deliberately cleared field wins over a late prediction.
+  const [editedName, setName] = useState<string>();
+  const [editedMileage, setMileage] = useState<string>();
+  const [editedAge, setAge] = useState<string>();
+  const [editedTier, setTier] = useState<VehicleTier>();
+  const name = editedName ?? detectedVehicle?.vehicleModelHint ?? vehicleContext.vehicleModelHint ?? "";
+  const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (pendingAudit ? "" : vehicleContext.mileageKm));
+  const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (pendingAudit ? "" : vehicleContext.vehicleAgeYears));
+  const inferredTier = editedName !== undefined ? inferVehicleTierFromModel(editedName) : null;
+  const tier = editedTier ?? inferredTier ?? detectedVehicle?.vehicleTier ?? vehicleContext.vehicleTier;
   const draft = { ...vehicleContext, vehicleModelHint: name.trim() || undefined,
     mileageKm: Number(mileage), vehicleAgeYears: Number(age), vehicleTier: tier };
   const stage = stageLabels[previewMaintenanceStage(draft)];
@@ -230,12 +227,12 @@ function GarageForm({ vehicleContext, onSave, onClose }: GarageSheetProps) {
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onSave(draft);
-    onClose();
   }
 
   return <form className="flex flex-col gap-2" onSubmit={save}>
+    {pendingAudit && <div className="qr-info" role="status">{detectionStatus(detectedVehicle)}</div>}
     <label className="text-xs text-[var(--ink-2)]">车型
-      <input className="qr-input mt-1" value={name} maxLength={120} onChange={event => setName(event.target.value)} placeholder="输入车型" />
+      <input className="qr-input mt-1" value={name} maxLength={120} placeholder="输入车型" onChange={event => setName(event.target.value)} />
     </label>
     <div className="grid grid-cols-2 gap-2">
       <label className="text-xs text-[var(--ink-2)]">里程（km）
@@ -246,16 +243,20 @@ function GarageForm({ vehicleContext, onSave, onClose }: GarageSheetProps) {
       </label>
     </div>
     <label className="text-xs text-[var(--ink-2)]">车系档位
-      <select className="qr-input mt-1" value={tier} onChange={event => setTier(event.target.value as VehicleTier)}>
-        <option value="mainstream_ice">普通合资</option><option value="luxury_bba">豪华 BBA</option><option value="new_energy_ev">新能源纯电</option>
-      </select>
+      <span className="relative mt-1 block">
+        <select className="qr-input !pr-8" value={tier} onChange={event => setTier(event.target.value as VehicleTier)}>
+          <option value="mainstream_ice">普通合资</option><option value="luxury_bba">豪华 BBA</option><option value="new_energy_ev">新能源纯电</option>
+        </select>
+        <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)]" />
+      </span>
     </label>
     <span className="doc-stage self-start" role="status">当前节点 · {mileage !== "" && age !== "" && Number(mileage) >= 0 && Number(age) >= 0 ? stage : "待补全车况"}</span>
-    <button type="submit" className="ms-primary-btn !mt-1">保存车况</button>
+    <button type="submit" className="ms-primary-btn !mt-1">{pendingAudit ? "确认车况并开始 AI 审单" : "保存车况"}</button>
+    {pendingAudit && <p className="text-[11px] text-[var(--ink-3)]">选择下方预设车况，将直接开始审查已上传的报价单。</p>}
     {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
       const sample = SAMPLE_META[key];
       return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
-        onClick={() => { onSave(sample.vehicleContext, key); onClose(); }}>
+        onClick={() => onSave(sample.vehicleContext, key)}>
         {sample.vehicle} · {sample.mileageText}（{sample.stageChip}）
       </button>;
     })}
@@ -263,7 +264,9 @@ function GarageForm({ vehicleContext, onSave, onClose }: GarageSheetProps) {
 }
 
 export function GarageSheet(props: GarageSheetProps) {
-  return <SheetFrame {...props} title="切换真实车型样单 / 车况">
+  return <SheetFrame {...props} dismissOnBackdrop={!props.pendingAudit}
+    closeLabel={props.pendingAudit ? "返回改图" : "关闭"}
+    title={props.pendingAudit ? "确认车辆信息后开始审单" : "切换真实车型样单 / 车况"}>
     {props.open && <GarageForm {...props} />}
   </SheetFrame>;
 }
@@ -386,19 +389,26 @@ export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: 
   </SheetFrame>;
 }
 
-export function PmTelemetrySheet({ stage2, ...sheet }: SheetProps & { stage2?: Stage2Output }) {
+export function PmTelemetrySheet({ stage2, detectionUsage, ...sheet }: SheetProps & {
+  stage2?: Stage2Output; detectionUsage?: DetectionUsage;
+}) {
   const telemetry = stage2?.telemetry;
   const trace = stage2?.trace;
+  const { calls = 0, inputTokens = 0, outputTokens = 0, estimatedCostRmb = 0 } = detectionUsage ?? {};
+  const cost = (amount: number) => `¥${amount.toLocaleString("zh-CN", { maximumFractionDigits: 6 })}`;
   const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
   return <SheetFrame {...sheet} fromTop title="PM 评测轨迹与单次成本透视">
     {telemetry && trace ? <>
       <dl className="mb-2.5 grid grid-cols-2 gap-2">
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">Stage 1 视觉定位</dt><dd className="tabular break-words font-semibold">{telemetry.stage1Model} ({seconds(telemetry.stage1LatencyMs)})</dd></div>
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">Stage 2 审计推理</dt><dd className="tabular break-words font-semibold">{telemetry.stage2Model} ({seconds(telemetry.stage2LatencyMs)})</dd></div>
-        <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">单次 API 成本</dt><dd className="tabular font-bold text-[var(--keep)]">¥{telemetry.estimatedCostRmb.toLocaleString("zh-CN", { maximumFractionDigits: 6 })} / 单</dd></div>
+        <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">单次 API 成本</dt>
+          <dd className="tabular font-bold text-[var(--keep)]">{cost(telemetry.estimatedCostRmb + estimatedCostRmb)} / 单</dd>
+          {calls > 0 && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含车况预识别 {calls} 次 · {cost(estimatedCostRmb)}</dd>}
+        </div>
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">总耗时</dt><dd className="tabular font-semibold">{seconds(telemetry.stage1LatencyMs + telemetry.stage2LatencyMs)}</dd></div>
         <div className="qr-info col-span-2"><dt className="text-[10.5px] text-[var(--ink-3)]">核价路由命中 · Token</dt><dd className="tabular font-semibold">
-          基准库 {telemetry.kbHits}/{stage2.auditedItems.length} · 联网 {telemetry.liveSearchCalls} 次 · {telemetry.inputTokens.toLocaleString("zh-CN")} in / {telemetry.outputTokens.toLocaleString("zh-CN")} out
+          基准库 {telemetry.kbHits}/{stage2.auditedItems.length} · 联网 {telemetry.liveSearchCalls} 次 · {(telemetry.inputTokens + inputTokens).toLocaleString("zh-CN")} in / {(telemetry.outputTokens + outputTokens).toLocaleString("zh-CN")} out
         </dd></div>
         <div className="qr-info col-span-2"><dt className="text-[10.5px] text-[var(--ink-3)]">版本</dt><dd>Prompt {stage2.promptVersion} · KB {stage2.kbVersion}</dd></div>
       </dl>

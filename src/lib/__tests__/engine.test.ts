@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { act, createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { SAMPLES } from "../../../data/samples.ts";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
 import { isSafetyCriticalRawName, AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
@@ -14,10 +16,146 @@ import {
 import { computeDeterministicConfidence } from "../confidence.ts";
 import { computeSavingsSummary, computeSumCheck, estimateCostRmb } from "../pricing.ts";
 import { createRateLimiter, defaultAuditRateLimiter } from "../rate-limit.ts";
+import * as review from "../audit-review.ts";
+import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
+import {
+  CaptureSheet, computeAuditSummary, elements, GarageSheet, PmTelemetrySheet, QuoteRazorApp, renderProbe, SpatialReceiptCanvas,
+} from "./react-fixture.ts";
+
+const { buildDynamicRebuttals, buildTeleprompterScript, inferVehicleTierFromModel, teleprompterStatus } = review;
 
 const vehicle: AuditRequest["vehicleContext"] = {
   mileageKm: 39_999, vehicleAgeYears: 2.99, vehicleTier: "mainstream_ice", hasAbnormalSymptom: false,
 };
+
+test("model hints prioritize EV models over luxury badges", () => {
+  for (const model of [
+    "红旗 EQM5", "比亚迪 元PLUS", "汉EV", "BEV", "Tesla Model 3", "model Y", "NIO ET5",
+    "小米 SU7", "大众 ID.4", "ＢＭＷ i3", "宝马 iX", "BMW iX3", "Mercedes-Benz EQE 350", "Audi Q4 e-tron",
+    "BMW i4", "宝马 i5", "BMW i7", "小米 YU7", "比亚迪 海豹 EV", "宋 EV", "ID.7", "Model S", "Model X", "问界 纯电",
+  ]) assert.equal(inferVehicleTierFromModel(model), "new_energy_ev", model);
+});
+
+test("mixed-powertrain brands and hybrid cues cannot imply a pure EV", () => {
+  for (const model of [
+    "比亚迪", "比亚迪 F3", "比亚迪 宋PLUS DM-i", "BYD", "问界 M7", "深蓝", "零跑", "阿维塔", "哪吒",
+    "电动", "EV", "现代 iX", "现代 ix3", "NIOX", "ET50", "ID.70",
+  ]) assert.equal(inferVehicleTierFromModel(model), null, model);
+  for (const cue of ["DM-i", "DM-p", "插混", "插电混动", "增程", "PHEV", "EREV", "Hi4", "DHT", "混动", "油混", "轻混"]) {
+    assert.equal(inferVehicleTierFromModel("小鹏 " + cue), null, cue);
+  }
+  assert.equal(inferVehicleTierFromModel("宝马 530Le 插混"), "luxury_bba");
+  assert.equal(inferVehicleTierFromModel("Audi A3 e-tron PHEV"), "luxury_bba");
+});
+
+test("luxury models are inferred without forcing a tier on unknown or ambiguous hints", () => {
+  for (const model of ["宝马320Li", "BMW 530i", "mercedes-benz", "奥迪 A6L", "Lexus ES600h", "沃尔沃 XC60"]) {
+    assert.equal(inferVehicleTierFromModel(model), "luxury_bba", model);
+  }
+  for (const model of ["", "丰田 卡罗拉", "Chevrolet Malibu", "Buick GL8", "Civic", "Equinox", "现代 ix35"]) {
+    assert.equal(inferVehicleTierFromModel(model), null, model);
+  }
+});
+
+test("garage typing never pins a partial model tier or blocks late detection and manual choices", t => {
+  let detectedVehicle: review.DetectedVehicle | undefined;
+  const form = renderProbe(t, () => {
+    const child = GarageSheet({ open: true, pendingAudit: true, vehicleContext: vehicle, detectedVehicle,
+      onSave() {}, onClose() {} }).props.children;
+    return elements(child.type(child.props));
+  });
+  const field = (type: string) => form.current.find(node => node.type === type)!.props;
+  const typeModel = (value: string) => act(() => field("input").onChange({ target: { value } }));
+  let name = "";
+  for (const char of "现代 ix35") {
+    typeModel(name += char);
+    assert.equal(field("select").value, "mainstream_ice", name);
+  }
+  detectedVehicle = { vehicleTier: "luxury_bba" };
+  form.render();
+  assert.equal(field("select").value, "luxury_bba");
+  typeModel("BMW i4");
+  assert.equal(field("select").value, "new_energy_ev");
+  typeModel("现代 ix35");
+  assert.equal(field("select").value, "luxury_bba");
+  act(() => field("select").onChange({ target: { value: "mainstream_ice" } }));
+  typeModel("BMW i4");
+  assert.equal(field("select").value, "mainstream_ice");
+});
+
+const page = { id: "p0", pageIndex: 0, dataUrl: "data:image/png;base64,Yg==", width: 100, height: 200,
+  sizeBytes: 1, sourceType: "image" as const, userMasked: false };
+
+test("restoring overlays re-centers the selected receipt row without another spotlight request", t => {
+  Object.assign(globalThis, {
+    requestAnimationFrame: (callback: () => void) => callback(), cancelAnimationFrame() {},
+    ResizeObserver: class { observe() {} disconnect() {} },
+  });
+  let scrollTop = 0;
+  const canvas = renderProbe(t, () => {
+    const nodes = elements(SpatialReceiptCanvas({ drawerHeight: 0, pages: [page], sampleKey: "corolla", spotlightId: "c2" }));
+    const row = nodes.find(node => node.props["data-pid"] === "c2");
+    Object.assign(window, { getComputedStyle: () => ({ paddingBottom: "0px" }) });
+    for (const { props } of nodes) {
+      if (!props.ref) continue;
+      props.ref.current = props.role === "region" ? {
+        clientHeight: 100, scrollTop, getBoundingClientRect: () => ({ top: 0 }),
+        querySelectorAll: () => row ? [{ dataset: { pid: "c2" }, getBoundingClientRect: () => ({ top: 150 - scrollTop, height: 20 }) }] : [],
+        scrollTo: ({ top }: { top: number }) => { scrollTop = top; },
+      } : { style: {}, offsetTop: 200, getBoundingClientRect: () => ({ height: 0 }) };
+    }
+    return nodes.find(node => node.props["aria-pressed"] !== undefined)!.props;
+  });
+  t.after(() => {
+    for (const key of ["requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver"]) Reflect.deleteProperty(globalThis, key);
+  });
+  assert.equal(scrollTop, 110);
+  act(() => canvas.current.onClick());
+  scrollTop = 0;
+  act(() => canvas.current.onClick());
+  assert.equal(scrollTop, 110);
+});
+
+test("quote telemetry keeps both detections through an audit retry and excludes other captures", async t => {
+  const usage = { calls: 1, inputTokens: 1000, outputTokens: 100, estimatedCostRmb: 0.004 };
+  const complete = { type: "complete", result: { ...SAMPLES.corolla, isSampleFallback: false } };
+  let detectionImages: unknown;
+  let firstAudit = true;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") {
+      detectionImages = JSON.parse(String(init.body)).images;
+      return Response.json({ mileageKm: 1234, usage });
+    }
+    if (firstAudit) {
+      firstAudit = false;
+      return Response.json({ message: "请重试" }, { status: 500 });
+    }
+    return new Response("data: " + JSON.stringify(complete) + "\n\n");
+  });
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const secondPage = { ...page, id: "p1", pageIndex: 1, dataUrl: "data:image/jpeg;base64,YQ==" };
+  const submit = () => act(async () => { await props(CaptureSheet).onSubmitPages([secondPage, page]); });
+  const telemetry = () => renderToStaticMarkup(createElement(PmTelemetrySheet, { ...props(PmTelemetrySheet), open: true }));
+  await submit();
+  act(() => props(GarageSheet).onClose());
+  act(() => props(CaptureSheet).onClose());
+  await submit();
+  act(() => props(GarageSheet).onClose());
+  await submit();
+  assert.deepEqual(detectionImages, [{ dataUrl: page.dataUrl }]);
+  await act(async () => { props(GarageSheet).onSave(vehicle); });
+  const retry = app.current.find(node => node.type === "button" && node.props.children === "重试");
+  assert.ok(retry);
+  await act(async () => { await retry.props.onClick(); });
+  const report = telemetry();
+  assert.match(report, /¥0\.044 \/ 单/);
+  assert.match(report, /含车况预识别 2 次 · ¥0\.008/);
+  assert.match(report, /5,420 in \/ 1,880 out/);
+  await submit();
+  assert.doesNotMatch(telemetry(), /车况预识别/);
+  assert.match(telemetry(), /¥0\.036 \/ 单/);
+});
 
 test("ICE stays minor until either limit is reached", () => {
   assert.equal(determineMaintenanceStage(vehicle), "minor");
@@ -440,6 +578,270 @@ test("mixed receipt fields preserve diagnostics and unique prompt line IDs", () 
 
 const fakeCode = "《汽车消费保护法》第九十九条";
 const realCode = "《机动车维修管理规定》第五条";
+
+type ReviewLine = TeleprompterSummary["items"][number];
+const tones = ["gentle", "insider", "firmLegal"] as const;
+const reviewLine = (rawName: string, price: number, verdict: ReviewLine["verdict"] = "verify_evidence"): ReviewLine =>
+  ({ rawName, price, verdict, isSafetyRelated: false, safetyGuardTriggered: false });
+function reviewSummary(checked: ReviewLine[], kept: ReviewLine[]): TeleprompterSummary {
+  const sum = (rows: ReviewLine[]) => rows.reduce((total, row) => total + row.price, 0);
+  const items = [...checked, ...kept];
+  return { checked, kept, items, symptomActive: false, extractedTotal: sum(items), storeSavings: sum(checked), storePay: sum(kept) };
+}
+const paint = reviewLine("喷漆工时（金额留白）", 0);
+const lamp = reviewLine("右前大灯", 1200);
+const cleaning = reviewLine("油路清洗", 300, "suggest_cut");
+const filter = reviewLine("空调滤芯", 158, "negotiate_or_diy");
+const brake = { ...reviewLine("刹车片", 850), safetyGuardTriggered: true };
+const cutCard: RebuttalCard = { advisorClaim: "油路清洗必须做", userReply: "请取消油路清洗。", legalOrTechBasis: "《保养手册》" };
+
+test("Corolla defaults to three cuts and one DIY, then requests evidence for every symptom-mode row", () => {
+  const normal = computeAuditSummary(SAMPLES.corolla);
+  assert.equal(teleprompterStatus(normal), "已勾选调整 4 项 · 店内少付 ¥1,380");
+  assert.deepEqual(normal.checked.map(row => row.itemId), ["c2", "c3", "c4", "c5"]);
+  const script = buildTeleprompterScript(normal, "gentle");
+  assert.match(script, /请取消[^。]*发动机内部深度清洗套餐[^。]*节气门及进气道雾化除碳[^。]*三元催化免拆深度养护剂/);
+  assert.match(script, /空调管路臭氧杀菌 \+ 空调滤芯[^。]*自购/);
+  const symptoms = computeAuditSummary(SAMPLES.corolla, { symptomActive: true, checked: {}, editedPrices: {} });
+  assert.equal(teleprompterStatus(symptoms), "异常症状索证模式");
+  assert.ok(symptoms.items.every(item => item.verdict === "verify_evidence" && !item.checked));
+  const evidence = buildTeleprompterScript(symptoms, "gentle");
+  for (const row of normal.items) assert.ok(evidence.includes(row.rawName));
+  assert.match(evidence, /暂不授权施工/);
+  assert.doesNotMatch(evidence + JSON.stringify(buildDynamicRebuttals(symptoms)), /取消|自购|少付/);
+});
+
+test("unresolved OCR totals require line-price verification before quoting a payable amount", () => {
+  const summary = { ...reviewSummary([cleaning], [lamp]), printedTotal: 1230, sumMismatch: true };
+  for (const symptomActive of [false, true]) {
+    const pending = { ...summary, symptomActive };
+    assert.match(teleprompterStatus(pending), /合计待核对/);
+    assert.doesNotMatch(teleprompterStatus(pending), /少付/);
+    for (const tone of tones) {
+      const script = buildTeleprompterScript(pending, tone);
+      assert.match(script, /识别.*¥1,500.*印刷.*¥1,230.*不一致.*逐项核对.*实付/);
+      assert.doesNotMatch(script, /拟调整减少|店内实付 ¥/);
+    }
+  }
+});
+
+test("teleprompter distinguishes a checked zero-price hold from ordinary verification in every tone", () => {
+  const unchecked = reviewSummary([], [paint, lamp]);
+  const checked = reviewSummary([paint], [lamp]);
+  for (const tone of tones) {
+    const before = buildTeleprompterScript(unchecked, tone);
+    const after = buildTeleprompterScript(checked, tone);
+    assert.match(before, /核实/);
+    assert.doesNotMatch(before, /暂缓|取消|自购/);
+    assert.match(after, /暂缓|先不列入施工/);
+    assert.match(after, /拆检照片|原厂编码/);
+    assert.match(after, /喷漆工时（金额留白）/);
+    assert.match(after, /原单 ¥1,200.*拟调整减少 ¥0.*店内实付 ¥1,200/);
+    assert.notEqual(after, before);
+    const edited = buildTeleprompterScript(reviewSummary([paint], [{ ...lamp, price: 980.5 }]), tone);
+    assert.match(edited, /右前大灯.*¥980\.5/);
+    assert.doesNotMatch(edited, /1,200/);
+  }
+});
+
+test("teleprompter cards follow selections and price edits even beyond the five-card limit", () => {
+  const others = [paint, brake, cleaning, filter, reviewLine("前保拆装", 240), reviewLine("三电点检", 180)];
+  const cards = (checked: boolean, item: ReviewLine) => buildDynamicRebuttals(
+    checked ? reviewSummary([item], others) : reviewSummary([], [...others, item]), [],
+  );
+  const selected = cards(true, lamp);
+  assert.ok(selected.length <= 5);
+  assert.ok(selected.some(card => /暂缓/.test(card.userReply) && card.userReply.includes("右前大灯")));
+  assert.doesNotMatch(JSON.stringify(cards(false, lamp)), /暂缓/);
+  assert.match(JSON.stringify(cards(true, { ...lamp, price: 980.5 })), /¥980\.5/);
+  assert.notDeepEqual(cards(false, lamp), cards(false, { ...lamp, price: 980.5 }));
+});
+
+test("teleprompter treats checked safety lines as evidence requests even on a mixed bill", () => {
+  const before = reviewSummary([cleaning], [brake]);
+  const after = reviewSummary([cleaning, brake], []);
+  for (const result of [before, after]) {
+    const text = buildTeleprompterScript(result, "gentle");
+    const cards = buildDynamicRebuttals(result, [{ ...cutCard, userReply: "请一并跳过制动项目。" }]);
+    for (const sentence of [...text.split("。"), ...cards.map(c => c.userReply)].filter(s => s.includes("刹车片"))) {
+      assert.match(sentence, /实测数据.*暂不授权施工/);
+      assert.doesNotMatch(sentence, /删|取消|跳过|不做|自购/);
+    }
+    assert.doesNotMatch(JSON.stringify(cards), /跳过/);
+  }
+  assert.notEqual(buildTeleprompterScript(before, "gentle"), buildTeleprompterScript(after, "gentle"));
+  assert.notDeepEqual(buildDynamicRebuttals(before, []), buildDynamicRebuttals(after, []));
+});
+
+test("one safety card requests all component checks without repeating a check", () => {
+  const fluid = { ...brake, rawName: "制动液", matchedStandardId: "brake_fluid" };
+  const pads = { ...brake, rawName: "前轮摩擦衬块", matchedStandardId: "brake_pads" };
+  const plug = { ...brake, rawName: "铱金塞", matchedStandardId: "spark_plug" };
+  const mixed = buildDynamicRebuttals(reviewSummary([pads], [fluid, brake, { ...brake, rawName: "转向机" }]))[0].userReply;
+  assert.equal(mixed.match(/刹车片剩余厚度和磨损极限/g)?.length, 1);
+  assert.match(mixed, /对应检测结果和厂家标准/);
+  const bmw = buildDynamicRebuttals(reviewSummary([], [fluid, plug]))[0].userReply;
+  assert.match(bmw, /火花塞旧件电极烧蚀情况并核对手册周期/);
+  for (const reply of [mixed, bmw]) {
+    assert.match(reply, /专业数字含水量检测仪实测制动液含水量并对照手册周期/);
+    assert.match(reply, /暂不授权施工/);
+  }
+});
+
+test("teleprompter separates cancellation, DIY and retained optional work with live prices and three tones", () => {
+  const summary = reviewSummary([cleaning, { ...filter, price: 125.5 }], [reviewLine("燃油添加剂", 70, "suggest_cut"), reviewLine("机油", 400, "standard_keep")]);
+  const scripts = tones.map(tone => buildTeleprompterScript(summary, tone));
+  assert.equal(new Set(scripts).size, 3);
+  for (const script of scripts) {
+    const sentences = script.split("。");
+    assert.match(sentences.find(s => s.includes("取消")) ?? "", /油路清洗.*¥300/);
+    assert.match(sentences.find(s => s.includes("自购")) ?? "", /空调滤芯.*¥125\.5/);
+    assert.match(sentences.find(s => s.includes("保留")) ?? "", /燃油添加剂.*¥70.*机油.*¥400/);
+    assert.match(script, /原单 ¥895\.5.*拟调整减少 ¥425\.5.*店内实付 ¥470/);
+  }
+});
+
+test("teleprompter protects either safety flag even with an optional verdict and conflicting AI advice", () => {
+  for (const item of [brake, { ...cleaning, isSafetyRelated: true }, { ...filter, safetyGuardTriggered: true }]) {
+    const summary = reviewSummary([item], []);
+    for (const tone of tones) {
+      const script = buildTeleprompterScript(summary, tone);
+      assert.ok(script.includes(item.rawName));
+      assert.match(script, /实测数据.*暂不授权施工/);
+      assert.doesNotMatch(script, /删|取消|跳过|不做|自购|自行更换/);
+    }
+    const cards = buildDynamicRebuttals(summary, [{ ...cutCard, advisorClaim: item.rawName, userReply: "这项直接跳过。" }]);
+    assert.match(cards[0].userReply, /实测|厚度|读数|故障码/);
+    assert.doesNotMatch(JSON.stringify(cards), /删|取消|跳过|不做|自购|自行更换/);
+  }
+});
+
+test("teleprompter targets blank amounts, labor duplication and parts provenance on a zero-savings repair quote", () => {
+  const quote = reviewSummary([], [paint, lamp, reviewLine("前保拆装", 240), reviewLine("钣金", 300)]);
+  const cards = buildDynamicRebuttals(quote, [cutCard]);
+  assert.ok(cards.length >= 3 && cards.length <= 5);
+  const replies = cards.map(card => card.userReply).join(" ");
+  assert.match(replies, /施工前.*书面.*单价/);
+  assert.match(replies, /拆装.*钣金.*工时.*重复/);
+  assert.match(replies, /原厂.*副厂.*(?:OEM|编码).*拆检照片/);
+  assert.doesNotMatch(JSON.stringify(cards), /清洗|添加剂|滤芯|取消/);
+  const priceOnly = (price: number) => buildDynamicRebuttals(reviewSummary([], [reviewLine("材料费", price)]), []);
+  assert.match(JSON.stringify(priceOnly(0)), /留白/);
+  assert.doesNotMatch(JSON.stringify(priceOnly(10)), /留白/);
+  const retained = reviewSummary([], [reviewLine("OEM 配件", 550, "standard_keep"), reviewLine("工时费", 90, "standard_keep")]);
+  assert.match(JSON.stringify(buildDynamicRebuttals(retained)), /工时.*重复/);
+});
+
+test("teleprompter drops stale blank-price labels and keeps bodywork prompts off maintenance quotes", () => {
+  const edited = reviewSummary([], [{ ...paint, price: 320 }]);
+  const maintenance = reviewSummary([], [reviewLine("原厂机油和机滤（含工时）", 480, "standard_keep")]);
+  for (const [summary, stale] of [[edited, /留白/], [maintenance, /钣金|喷漆|拆检照片/]] as const) {
+    assert.doesNotMatch(buildTeleprompterScript(summary, "gentle"), stale);
+    assert.doesNotMatch(JSON.stringify(buildDynamicRebuttals(summary)), stale);
+  }
+});
+
+test("price edits strip the entire Stage 1 blank-price suffix from scripts and replies", () => {
+  for (const suffix of ["（原单金额留白）", "(原单金额留白)", "（金额留白）", "（价格留白）"]) {
+    const edited = reviewSummary([], [reviewLine("喷漆工时" + suffix, 320)]);
+    assert.match(buildTeleprompterScript(edited, "gentle"), /「喷漆工时」（¥320）/);
+    assert.ok(buildDynamicRebuttals(edited).some(card => card.userReply.includes("「喷漆工时」（¥320）")));
+  }
+});
+
+test("teleprompter symptom mode overrides even stale checked items with two evidence-first replies", () => {
+  const summary = { ...reviewSummary([cleaning], [brake]), symptomActive: true };
+  const cards = buildDynamicRebuttals(summary, [cutCard]);
+  assert.equal(cards.length, 2);
+  assert.match(cards[0].userReply, /故障码.*实测数据/);
+  assert.match(cards[1].userReply, /排查.*打包/);
+  for (const tone of tones) {
+    const script = buildTeleprompterScript(summary, tone);
+    assert.match(script, /异常/);
+    assert.match(script, /油路清洗.*¥300/);
+    assert.doesNotMatch(script + JSON.stringify(cards), /删|取消|自购|跳过|不做/);
+  }
+});
+
+test("teleprompter ranks relevant AI replies, drops stale cuts and deduplicates within five cards", () => {
+  const evidence = { advisorClaim: "右前大灯必须换", userReply: "请出示右前大灯损伤照片。", legalOrTechBasis: "拆检记录" };
+  const multi = { ...evidence, userReply: "“右前大灯要换。”请再报价。" };
+  const active = buildDynamicRebuttals(reviewSummary([cleaning], [lamp]), [multi, evidence, cutCard, cutCard]);
+  assert.ok(!active.some(c => c.userReply === multi.userReply));
+  assert.ok(active.findIndex(c => c.userReply === cutCard.userReply) >= 0);
+  assert.ok(active.findIndex(c => c.userReply === cutCard.userReply) < active.findIndex(c => c.userReply === evidence.userReply));
+  assert.equal(new Set(active.map(card => card.advisorClaim)).size, active.length);
+  assert.ok(active.length <= 5);
+  const kept = buildDynamicRebuttals(reviewSummary([filter], [cleaning, lamp]), [
+    cutCard, { ...cutCard, advisorClaim: "空调滤芯和油路清洗是套餐" }, evidence,
+  ]);
+  assert.doesNotMatch(JSON.stringify(kept), /取消油路清洗/);
+  assert.ok(kept.some(c => c.userReply === evidence.userReply));
+  const mixed = buildDynamicRebuttals(reviewSummary([cleaning], [brake]), [
+    { ...cutCard, userReply: "刹车片和油路清洗一起取消。" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(mixed), /一起取消/);
+  assert.ok(mixed.some(card => /刹车片.*厚度/.test(card.userReply)));
+});
+
+test("AI replies follow a filter toggled between DIY, keep, verify and hold", () => {
+  const verify = { ...filter, verdict: "verify_evidence" as const };
+  const diy = { ...cutCard, advisorClaim: "空调滤芯只能店内购买", userReply: "空调滤芯我自己买。" };
+  const cut = { ...diy, userReply: "请取消空调滤芯。" };
+  const replies = (summary: TeleprompterSummary) =>
+    buildDynamicRebuttals(summary, [cut, diy]).map(card => card.userReply);
+  const selected = replies(reviewSummary([filter], []));
+  assert.ok(selected.includes(diy.userReply));
+  assert.ok(!selected.includes(cut.userReply));
+  for (const summary of [reviewSummary([], [filter]), reviewSummary([], [verify]), reviewSummary([verify], [])]) {
+    assert.ok(!replies(summary).includes(diy.userReply));
+    assert.ok(!replies(summary).includes(cut.userReply));
+  }
+});
+
+test("teleprompter gives named cleaning and DIY replies and distinguishes statutory and commercial EV coverage", () => {
+  const replies = buildDynamicRebuttals(reviewSummary([cleaning, filter], []), []).map(c => c.userReply);
+  const clean = replies.find(s => s.includes("油路清洗")) ?? "";
+  assert.match(clean, /GB\/T 18344/);
+  assert.match(clean, /《保养手册》/);
+  const diy = replies.find(s => s.includes("空调滤芯")) ?? "";
+  assert.match(diy, /《家用汽车产品修理更换退货责任规定》第三十二条/);
+  assert.ok(diy.includes(realCode));
+  for (const item of [reviewLine("三电点检", 180), { ...lamp, evWarrantyTip: "核实协议" }]) {
+    const cards = buildDynamicRebuttals(reviewSummary([], [item]), []);
+    assert.ok(cards.some(c => /法定三包.*商业.*终身质保.*协议/.test(c.userReply)));
+  }
+});
+
+test("teleprompter preserves privacy and only emits exact whitelisted references across scripts and replies", () => {
+  const polluted = reviewLine("工时 " + fakeCode + " 联系电话 13800138000", 0);
+  const inputs = [
+    reviewSummary([cleaning, filter], [polluted]), reviewSummary([brake], [paint, lamp]),
+    reviewSummary([], [reviewLine("工时《错误\n法》第九十九条", 50)]),
+    { ...reviewSummary([], [lamp]), symptomActive: true },
+    ...Object.values(SAMPLES).map(({ stage2 }) => {
+      const items = stage2.auditedItems.map(item => ({ ...item, price: item.quotedPrice }));
+      return reviewSummary(items.filter(i => i.defaultCheckedToCut), items.filter(i => !i.defaultCheckedToCut));
+    }),
+  ];
+  const codes = new Set<string>();
+  for (const summary of inputs) {
+    const cards = buildDynamicRebuttals(summary, [
+      { ...cutCard, legalOrTechBasis: realCode + "第二款" },
+      { ...cutCard, userReply: "见 GB/T 18344-2025。" },
+      { ...cutCard, advisorClaim: "油路清洗 13800138000" },
+      ...Object.values(SAMPLES).flatMap(sample => sample.stage2.rebuttalCards),
+    ]);
+    for (const card of cards) assert.doesNotMatch(card.userReply, /[。！？!?]\s*[^”」\s]/);
+    for (const text of [...tones.map(t => buildTeleprompterScript(summary, t)), ...cards.flatMap(c => Object.values(c))]) {
+      assert.doesNotMatch(text, /13800138000|汽车消费保护法|第二款|18344-2025/);
+      assert.equal(sanitizeLawCitationsInText(text), text);
+      for (const code of text.match(/《[^》]+》第[一二三四五六七八九十]+条|GB\/T \d+/g) ?? []) codes.add(code);
+    }
+  }
+  assert.ok(validateLawCodes([...codes]).allValid);
+  assert.deepEqual(codes, new Set(getRegulationsKB().whitelistLawCodes));
+});
 
 test("law whitelist accepts exact codes only", () => {
   assert.ok(validateLawCodes(getRegulationsKB().whitelistLawCodes).allValid);

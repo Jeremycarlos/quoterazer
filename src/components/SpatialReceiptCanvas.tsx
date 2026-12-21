@@ -6,6 +6,7 @@ import { SAMPLE_META, SAMPLES } from "../../data/samples";
 import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditSampleKey, Box2D, Stage1Output, Verdict } from "@/types/audit";
 import type { ReviewItem } from "./DraggableAuditDrawer";
+import { ZoomControls } from "./ZoomControls";
 
 export const verdictPresentation: Record<Verdict, { tone: string; label: string }> = {
   suggest_cut: { tone: "cut", label: "建议删减" },
@@ -54,9 +55,11 @@ export function SpatialReceiptCanvas({
   const viewport = useRef<HTMLDivElement>(null);
   const topSpacer = useRef<HTMLDivElement>(null);
   const bottomSpacer = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; y: number; scroll: number; moved: boolean } | null>(null);
+  const drag = useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const suppressClick = useRef(false);
   const [panning, setPanning] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [showOverlays, setShowOverlays] = useState(true);
   const sample = sampleKey ? SAMPLE_META[sampleKey] : undefined;
   const lines = stage1?.lineItems ?? (sampleKey ? SAMPLES[sampleKey].stage1.lineItems : []);
   const byId = new Map(items.map(item => [item.itemId, item]));
@@ -92,6 +95,8 @@ export function SpatialReceiptCanvas({
       after.style.height = `${Math.max(0, Math.ceil(target + layer.clientHeight - after.offsetTop - padding))}px`;
       layer.scrollTo({
         top: target,
+        left: zoom > 1 ? layer.scrollLeft + bounds.left - layer.getBoundingClientRect().left +
+          (bounds.width - layer.clientWidth) / 2 : 0,
         behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
       });
     }
@@ -107,24 +112,32 @@ export function SpatialReceiptCanvas({
       window.clearTimeout(settleTimer);
       observer.disconnect();
     };
-  }, [spotlightId, spotlightRequest, fallback, pages.length, sampleKey, lines.length]);
+  }, [spotlightId, spotlightRequest, fallback, pages.length, sampleKey, lines.length, zoom, showOverlays]);
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
-    if (!event.isPrimary || event.button !== 0 || (event.target as Element).closest(".receipt-tools")) return;
+    if (!event.isPrimary || event.button !== 0) return;
     suppressClick.current = false;
-    drag.current = { id: event.pointerId, y: event.clientY, scroll: event.currentTarget.scrollTop, moved: false };
+    if ((event.target as Element).closest(".receipt-tools")) return;
+    drag.current = {
+      id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
+      left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop,
+    };
   }
   function movePan(event: PointerEvent<HTMLDivElement>) {
     const state = drag.current;
     if (!state || state.id !== event.pointerId) return;
-    const delta = event.clientY - state.y;
-    if (!state.moved && Math.abs(delta) > 5) {
+    const dx = zoom > 1 ? event.clientX - state.x : 0;
+    const dy = event.clientY - state.y;
+    if (!state.moved && Math.hypot(dx, dy) > 5) {
       state.moved = true;
       suppressClick.current = true;
       event.currentTarget.setPointerCapture(event.pointerId);
       setPanning(true);
     }
-    if (state.moved) event.currentTarget.scrollTop = state.scroll - delta;
+    if (state.moved) {
+      event.currentTarget.scrollTop = state.top - dy;
+      event.currentTarget.scrollLeft = state.left - dx;
+    }
   }
   function endPan(event: PointerEvent<HTMLDivElement>) {
     if (drag.current?.id !== event.pointerId) return;
@@ -147,22 +160,30 @@ export function SpatialReceiptCanvas({
         suppressClick.current = false;
       }
     }}>
-    <div className="receipt-tools">
-      <span className="text-[10.5px] text-[var(--ink-3)]">{pages.length > 1 ? `共 ${pages.length} 页` : ""}</span>
-      <span className="text-[10.5px] text-[var(--ink-3)]">可按住原单上下拖动</span>
+    <div className={`receipt-tools ${pages.length ? "sticky left-3 top-0 z-10 flex-wrap bg-[var(--bg-app)]" : ""}`}>
+      {pages.length > 0 && <ZoomControls zoom={zoom} max={2.5} onChange={setZoom} />}
+      {pages.length > 0 && !fallback && <button type="button" className="icon-pill-btn"
+        aria-pressed={showOverlays} onClick={() => setShowOverlays(visible => !visible)}>
+        {showOverlays ? "隐藏叠框" : "显示叠框"}
+      </button>}
+      <span className="text-[10.5px] text-[var(--ink-3)]">
+        {pages.length > 1 && `共 ${pages.length} 页 · `}{zoom > 1 ? "拖动查看原单" : "可按住原单上下拖动"}
+      </span>
     </div>
     {fallback && <div className="fallback-strip visible" role="status">
-      <strong>{lowConfidence ? "低置信降级" : "兜底模式"}：</strong>已关闭叠框防错位，请上拉清单核价。
+      {lowConfidence
+        ? <><strong>定位防错位降级：</strong>该单明细密集或框位置信度偏低，已关闭叠框防误导，可放大原单或上拉清单核价。</>
+        : <><strong>兜底模式：</strong>已关闭叠框防错位，请上拉清单核价。</>}
     </div>}
     <div ref={topSpacer} aria-hidden="true" />
     {pages.length > 0 ? [...pages].sort((a, b) => a.pageIndex - b.pageIndex).map((page, index) =>
       <Fragment key={page.id}>
         {index > 0 && <div className="qr-page-break">—— 第 {page.pageIndex + 1} 页 ——</div>}
-        <div className="qr-photo">
+        <div className="qr-photo" style={{ width: `${zoom * 100}%` }}>
           {/* Keep the displayed pixels identical to those sent to Stage 1. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={page.dataUrl} alt={`报价单第 ${page.pageIndex + 1} 页`} width={page.width} height={page.height} draggable={false} />
-          {!fallback && lines.filter(line => line.pageIndex === page.pageIndex).map(line => {
+          {!fallback && showOverlays && lines.filter(line => line.pageIndex === page.pageIndex).map(line => {
             const item = byId.get(line.id);
             const verdict = item?.verdict ?? "standard_keep";
             const { tone, label } = verdictPresentation[verdict];

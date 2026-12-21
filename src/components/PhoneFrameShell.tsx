@@ -619,14 +619,14 @@ const prototypeStyles = `
   top: 0;
   left: 0;
   right: 0;
-  overflow-y: auto;
+  overflow: auto;
   padding: 8px 12px 24px;
   cursor: grab;
   user-select: none;
   -webkit-overflow-scrolling: touch;
 }
 .qr-stage .receipt-layer.dragging { cursor: grabbing; }
-.qr-stage .receipt-layer::-webkit-scrollbar { width: 4px; }
+.qr-stage .receipt-layer::-webkit-scrollbar { width: 4px; height: 4px; }
 .qr-stage .receipt-layer::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
 
 .qr-stage .receipt-tools {
@@ -1194,9 +1194,12 @@ const prototypeStyles = `
 .qr-stage .dock-cta { padding: 0 10px; white-space: nowrap; }
 .qr-stage .qr-disclaimer { color: var(--ink-3); font-size: 10.5px; line-height: 1.5; margin-top: 10px; }
 .qr-stage .qr-input {
-  width: 100%; height: 36px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--border-strong);
-  background: var(--bg-app); color: var(--ink-1); font-size: 12.5px;
+  -webkit-appearance: none; appearance: none; box-sizing: border-box; display: block;
+  width: 100%; height: 36px; min-height: 36px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--bg-app); color: var(--ink-1); font-size: 12.5px; line-height: 1.2;
 }
+.qr-stage select.qr-input { display: inline-flex; align-items: center; }
+.qr-stage select.qr-input::picker-icon { display: none; }
 .qr-stage .qr-info {
   background: var(--bg-surface); border: 1px solid var(--border); border-radius: 10px;
   padding: 10px 11px; color: var(--ink-2); font-size: 12px; line-height: 1.55;
@@ -1204,6 +1207,8 @@ const prototypeStyles = `
 .qr-stage .qr-brush-wrap { position: relative; margin: auto; }
 .qr-stage .qr-brush-wrap img { width: 100%; height: auto; display: block; border-radius: 8px; }
 .qr-stage .qr-brush-wrap canvas { position: absolute; inset: 0; height: 100%; border: 0; }
+.qr-stage .qr-brush[data-pan="true"] { cursor: grab; }
+.qr-stage .qr-brush[data-pan="true"]:active { cursor: grabbing; }
 .qr-stage .qr-capture-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; margin-bottom: 9px; }
 .qr-stage .qr-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
 .qr-stage .qr-filter button[aria-pressed="true"] { background: var(--brand); color: #fff; border-color: var(--brand); }

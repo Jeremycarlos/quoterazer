@@ -17,7 +17,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
   const {
     theme, setTheme, screen, sampleKey, vehicleContext, activePages, activeResult, summary,
     startLiveAudit, startSampleAudit, handleStageAction, activeUtility, setActiveUtility,
-    openCapture, captureOpen, closeUtility, showToast, demoPasscode, setDemoPasscode,
+    openCapture, captureOpen, closeUtility, showToast, demoPasscode, setDemoPasscode, pendingPages,
   } = workflow;
   const goHome = () => handleStageAction("home");
   const trySample = () => startSampleAudit(sampleKey);
@@ -109,15 +109,16 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
       <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
         result={activeResult} summary={summary} vehicleContext={workflow.reportVehicle} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
-        stage2={activeResult.stage2} />
+        stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage} />
     </>}
 
-    <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} sampleKey={sampleKey}
+    <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} sampleKey={sampleKey} initialPages={pendingPages}
       passcodeRequired={showPasscodePrompt} demoPasscode={demoPasscode} onDemoPasscodeChange={setDemoPasscode}
       onSubmitPages={startLiveAudit} onTrySample={startSampleAudit} />
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />
     <PriceLookupSheet open={activeUtility === "price"} onClose={closeUtility} />
     <GarageSheet open={activeUtility === "garage"} onClose={closeUtility}
+      pendingAudit={pendingPages.length > 0} detectedVehicle={workflow.detectedVehicle}
       vehicleContext={vehicleContext} onSave={workflow.saveVehicle} />
     <StandaloneRebuttalSheet open={activeUtility === "rebuttal"} onClose={closeUtility} />
   </PhoneFrameShell>;

@@ -7,13 +7,14 @@ import { POST } from "../../app/api/audit/route.ts";
 import { GET as getSample, POST as postSample } from "../../app/api/audit/sample/route.ts";
 import {
   AgentTraceSchema, AuditStreamEventSchema, FinalAuditResultSchema,
-  type AuditStreamEvent, type Stage1Output,
+  type AuditStreamEvent, type Box2D, type Stage1Output,
 } from "../../types/audit.ts";
 import { STAGE1_SYSTEM_PROMPT } from "../../prompts/stage1.ts";
+import { DetectedVehicleSchema } from "../audit-review.ts";
 import { hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model, type ResolvedModel } from "../providers.ts";
 import { scrubText, searchMaintenancePrice } from "../search-tool.ts";
 import { runStage1Vision } from "../stage1-vision.ts";
-import { createRateLimiter, defaultEngine, handleAuditRequest, type AuditDeps } from "../stage2-audit.ts";
+import { createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, type AuditDeps } from "../stage2-audit.ts";
 
 const env = process.env;
 beforeEach(() => {
@@ -31,6 +32,7 @@ function isolatedEnv(settings: Record<string, string> = {}) {
 
 const url = "http://localhost/api/audit";
 const image = { dataUrl: "data:image/jpeg;base64,aW1hZ2U=" };
+const unmeteredDetection = { calls: 1, inputTokens: 0, outputTokens: 0, estimatedCostRmb: 0 };
 const body = { images: [image], vehicleContext: SAMPLE_META.corolla.vehicleContext };
 const request = (data: unknown = body, headers: Record<string, string> = {}) => new Request(url, {
   method: "POST", headers, body: typeof data === "string" ? data : JSON.stringify(data),
@@ -74,6 +76,97 @@ test("the App Router audit module exposes POST and the 60-second Node runtime co
   assert.deepEqual(Object.keys(route).sort(), ["POST", "maxDuration", "runtime"]);
   assert.equal(route.maxDuration, 60);
   assert.equal(route.runtime, "nodejs");
+});
+
+test("vehicle detection shares the demo gate and accepts URI-encoded passcodes", async () => {
+  isolatedEnv({ QUOTERAZOR_DEMO_PASSCODE: "体验 + 1" });
+  const deps = mocks();
+  deps.stage1GenerateObjectImpl = async () => ({ object: { vehicleModelHint: "宝马 530Li" } });
+  const denied = await handleDetectVehicleRequest(request(), deps);
+  assert.equal(denied.status, 401);
+  assert.equal((await denied.json()).code, "PASSCODE_REQUIRED");
+  const response = await handleDetectVehicleRequest(request({ images: [image] }, {
+    "x-demo-passcode": encodeURIComponent("体验 + 1"),
+  }), deps);
+  assert.deepEqual(await response.json(), { vehicleModelHint: "宝马 530Li", vehicleTier: "luxury_bba", usage: unmeteredDetection });
+});
+
+test("vehicle detection rejects malformed images and caps streamed bodies at 3.5 MiB", async () => {
+  for (const data of ["{", {}, { images: [] }, { images: [{ dataUrl: "https://example.com/photo" }] },
+    { images: [{ dataUrl: "data:image/jpeg;base64,abc" }] },
+    { images: [image, { dataUrl: "data:image/png;base64,abc" }] }]) {
+    assert.equal((await handleDetectVehicleRequest(request(data), mocks())).status, 400);
+  }
+  assert.equal((await handleDetectVehicleRequest(request(" ".repeat(3_670_017)), mocks())).status, 413);
+});
+
+test("vehicle detection needs a Stage 1 key even if Stage 2 is configured", async () => {
+  isolatedEnv({ DEEPSEEK_API_KEY: "test-only" });
+  const response = await handleDetectVehicleRequest(request({ images: [image] }));
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { code: "NO_API_KEY" });
+});
+
+test("vehicle detection sends only page one, strips PII and corrects the inferred EV tier", async () => {
+  isolatedEnv({ GOOGLE_GENERATIVE_AI_API_KEY: "test-only", QUOTERAZOR_STAGE2_PROVIDER: "deepseek" });
+  const response = await handleDetectVehicleRequest(request({ images: [
+    { dataUrl: "data:image/png;base64,Yg==", pageIndex: 1 }, { ...image, pageIndex: 0 },
+  ] }), {
+    stage1GenerateObjectImpl: async ({ messages }) => {
+      const content = messages?.[0].content;
+      assert.ok(Array.isArray(content));
+      assert.deepEqual(content.filter(part => part.type === "file"), [
+        { type: "file", mediaType: "image/jpeg", data: "aW1hZ2U=" },
+      ]);
+      return { object: {
+        vehicleModelHint: "宝马 iX 沪A·69K2E LHGCM82633A004352 139-1842-7731 车主：林思远",
+        mileageKm: 0, vehicleAgeYears: 1.5, vehicleTier: "luxury_bba", ownerName: "林思远",
+      } };
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    vehicleModelHint: "宝马 iX", mileageKm: 0, vehicleAgeYears: 1.5, vehicleTier: "new_energy_ev", usage: unmeteredDetection,
+  });
+});
+
+test("vehicle detection omits nulls, keeps a supplied EV tier and bills only the vision model", async () => {
+  const response = await handleDetectVehicleRequest(request(), {
+    ...mocks(),
+    resolveStage1Model: () => ({ ...mockModel, displayModel: "google/gemini-2.5-flash" }),
+    stage1GenerateObjectImpl: async () => ({
+      object: { vehicleModelHint: "宝马", vehicleTier: "new_energy_ev", mileageKm: null, vehicleAgeYears: null,
+        usage: { calls: 99 } },
+      usage: { inputTokens: 1000, outputTokens: 100 },
+    }),
+  });
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.deepEqual(result, {
+    vehicleModelHint: "宝马", vehicleTier: "new_energy_ev",
+    usage: { calls: 1, inputTokens: 1000, outputTokens: 100, estimatedCostRmb: 0.004 },
+  });
+  assert.deepEqual(DetectedVehicleSchema.parse(result), result);
+});
+
+test("vehicle detection drops personal salutations misread as model hints", async () => {
+  const response = await handleDetectVehicleRequest(request(), {
+    resolveStage1Model: () => mockModel,
+    stage1GenerateObjectImpl: async () => ({ object: { vehicleModelHint: "张先生", mileageKm: 1234 } }),
+  });
+  assert.deepEqual(await response.json(), { mileageKm: 1234, usage: unmeteredDetection });
+});
+
+test("vehicle detection uses a separate ten-request IP window without spending the audit quota", async () => {
+  isolatedEnv();
+  const headers = { "x-real-ip": "192.0.2.83" };
+  for (let i = 0; i < 10; i++) {
+    assert.equal((await handleDetectVehicleRequest(request(body, headers))).status, 503);
+  }
+  const limited = await handleDetectVehicleRequest(request(body, headers));
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+  assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
 });
 
 test("live SSE validates every frame, reconstructs totals, and records all eleven trace steps", async () => {
@@ -926,6 +1019,61 @@ test("Stage 1 downgrades boxConfidence when distinct rows severely overlap on th
   assert.ok(stage1.lineItems[0].boxConfidence < 0.6);
   assert.ok(stage1.lineItems[1].boxConfidence < 0.6);
   assert.equal(stage1.lineItems[2].boxConfidence, 0.96);
+});
+
+async function pageConfidences(...pages: Box2D[][]) {
+  const quote = structuredClone(SAMPLES.corolla.stage1);
+  const boxes = pages.flatMap((page, pageIndex) => page.map(box2d => ({ pageIndex, box2d })));
+  quote.lineItems = boxes.map(({ pageIndex, box2d }, index) => ({
+    ...quote.lineItems[0], id: String(index), seq: index + 1, pageIndex, box2d, boxConfidence: 0.96,
+  }));
+  const { stage1 } = await runStage1Vision({
+    ...body, images: pages.map(() => image), model: mockModel, generateObjectImpl: async () => ({ object: quote }),
+  });
+  return stage1.lineItems.map(item => item.boxConfidence);
+}
+
+test("Stage 1 flags both inverted rows in sequence order without crossing page boundaries", async () => {
+  assert.deepEqual(await pageConfidences([
+    [100, 50, 130, 950], [200, 50, 230, 950], [150, 50, 180, 950],
+  ], [[100, 50, 130, 950]]), [0.96, 0.45, 0.45, 0.96]);
+});
+
+test("Stage 1 checks area overlap and adjacent vertical overlap even with a small horizontal intersection", async () => {
+  assert.deepEqual(await pageConfidences([
+    [100, 50, 150, 950], [130, 50, 180, 950],
+    [200, 50, 250, 500], [225, 490, 275, 950],
+  ]), [0.45, 0.45, 0.45, 0.45]);
+  assert.deepEqual(await pageConfidences([
+    [100, 50, 150, 500], [95, 500, 145, 950],
+  ]), [0.96, 0.96]);
+});
+
+test("Stage 1 flags only malformed heights against the page median or absolute limit", async () => {
+  assert.deepEqual(await pageConfidences([
+    [0, 50, 50, 950], [60, 50, 70, 950], [80, 50, 130, 950],
+    [140, 50, 290, 950], [300, 50, 350, 950],
+  ], [
+    [0, 50, 100, 950], [110, 50, 210, 950], [220, 50, 320, 950], [330, 50, 600, 950],
+  ]), [0.96, 0.45, 0.96, 0.45, 0.96, 0.96, 0.96, 0.96, 0.45]);
+});
+
+test("Stage 1 downgrades entire dense pages with narrow columns or compressed rows independently", async () => {
+  const rows = (n: number, width: number, step: number) => Array.from({ length: n },
+    (_, i): Box2D => [i * step, 50, (i + 1) * step, 50 + width]);
+  const result = await pageConfidences(rows(8, 419, 40), rows(13, 900, 15), rows(8, 420, 16));
+  assert.deepEqual(result, [...Array(21).fill(0.45), ...Array(8).fill(0.96)]);
+});
+
+test("Stage 1 keeps all clean sample boxes, including the five-row Corolla, at their original confidence", async () => {
+  for (const { stage1: quote } of Object.values(SAMPLES)) {
+    const { stage1 } = await runStage1Vision({
+      ...body, images: Array(quote.detectedMeta.pageCount).fill(image), model: mockModel,
+      generateObjectImpl: async () => ({ object: quote }),
+    });
+    assert.deepEqual(stage1.lineItems, quote.lineItems);
+    assert.deepEqual(stage1.privacyBoxes, quote.privacyBoxes);
+  }
 });
 
 test("optional demo passcode gates live audit before body parsing while keeping samples open", async () => {

@@ -8,7 +8,7 @@ import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
 import type { PreparedPage } from "@/lib/image-prep";
 import { readAuditStream } from "@/lib/audit-stream";
-import { reportVehicle } from "@/lib/audit-review";
+import { DetectedVehicleSchema, reportVehicle, type DetectedVehicle, type DetectionUsage } from "@/lib/audit-review";
 import type {
   AuditedItem, AuditRequest, AuditSampleKey, FinalAuditResult, Stage1Output, VehicleTier,
 } from "@/types/audit";
@@ -18,8 +18,12 @@ const sampleByTier: Record<VehicleTier, AuditSampleKey> = {
   mainstream_ice: "corolla", luxury_bba: "bmw", new_energy_ev: "byd",
 };
 
-interface Scan {
+interface Upload {
   pages: PreparedPage[];
+  detectionUsage?: DetectionUsage;
+}
+
+interface Scan extends Upload {
   step: ScanStep;
   fast: boolean;
   stage1?: Stage1Output;
@@ -29,16 +33,21 @@ interface Scan {
   passcodeError?: boolean;
 }
 
-interface Quote {
+interface Quote extends Upload {
   id: string;
-  pages: PreparedPage[];
   vehicle: VehicleContext;
   result: FinalAuditResult;
   review: AuditReviewState;
 }
 
 type Demo = "sum-mismatch" | "fallback";
-type AuditSource = { pages: PreparedPage[] } | { key: AuditSampleKey; withScan: boolean; demo?: Demo };
+type AuditSource = Upload | { key: AuditSampleKey; withScan: boolean; demo?: Demo };
+
+function jsonHeaders(passcode = ""): Record<string, string> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (passcode.trim()) headers["x-demo-passcode"] = encodeURIComponent(passcode.trim());
+  return headers;
+}
 
 function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = computeAuditSummary(result, review)): RecentQuote {
   const { detectedMeta: meta } = result.stage1;
@@ -95,7 +104,9 @@ export function useAuditWorkflow() {
     ...SAMPLE_META.corolla.vehicleContext, vehicleModelHint: undefined,
   });
   const [vehicleConfirmed, setVehicleConfirmed] = useState(false);
-  const pendingLivePages = useRef<PreparedPage[] | null>(null);
+  const [pendingPages, setPendingPages] = useState<PreparedPage[]>([]);
+  const [pendingUsage, setPendingUsage] = useState<DetectionUsage>();
+  const [detectedVehicle, setDetectedVehicle] = useState<DetectedVehicle>();
   const [sampleKey, setSampleKey] = useState<AuditSampleKey>("corolla");
   const [scan, setScan] = useState<Scan | null>(null);
   const [history, setHistory] = useState<(Quote & { recent: RecentQuote })[]>([]);
@@ -115,6 +126,38 @@ export function useAuditWorkflow() {
 
   useEffect(() => () => request.current?.abort(), []);
 
+  useEffect(() => {
+    if (activeUtility !== "garage" || !pendingPages.length) {
+      setDetectedVehicle(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function detectVehicle() {
+      try {
+        const { dataUrl } = pendingPages.find(page => page.pageIndex === 0) ?? pendingPages[0];
+        const response = await fetch("/api/audit/detect-vehicle", {
+          method: "POST", headers: jsonHeaders(demoPasscode), signal,
+          body: JSON.stringify({ images: [{ dataUrl }] }),
+        });
+        const detected: DetectedVehicle = response.ok ? DetectedVehicleSchema.parse(await response.json()) : {};
+        if (signal.aborted) return;
+        const { usage } = detected;
+        if (usage) setPendingUsage(previous => previous ? {
+          calls: previous.calls + usage.calls,
+          inputTokens: previous.inputTokens + usage.inputTokens,
+          outputTokens: previous.outputTokens + usage.outputTokens,
+          estimatedCostRmb: previous.estimatedCostRmb + usage.estimatedCostRmb,
+        } : usage);
+        setDetectedVehicle(detected);
+      } catch {
+        if (!signal.aborted) setDetectedVehicle({});
+      }
+    }
+    void detectVehicle();
+    return () => controller.abort();
+  }, [activeUtility, pendingPages, demoPasscode]);
+
   const quote = history.find(entry => entry.id === auditId);
   const screen: QuoteRazorScreen = scan ? "scan" : quote ? "report" : "home";
   const activeResult = mismatch?.result ?? quote?.result ?? null;
@@ -130,34 +173,34 @@ export function useAuditWorkflow() {
     setVehicleContext(context);
     setVehicleConfirmed(true);
     setSampleKey(key);
-    const pages = pendingLivePages.current;
-    if (pages) {
-      pendingLivePages.current = null;
-      void runAudit({ pages }, context);
+    setActiveUtility(null);
+    if (pendingPages.length) {
+      void runAudit({ pages: pendingPages, detectionUsage: pendingUsage }, context);
     } else if (screen === "report") {
       showToast("已保存车况，下次拍单时生效。");
     }
   }
 
   function closeUtility() {
-    if (pendingLivePages.current) {
-      pendingLivePages.current = null;
-      setToast(null);
-    }
     setActiveUtility(null);
+    // Returning to edit the same upload keeps its detection calls.
+    if (pendingPages.length) setCaptureOpen(true);
   }
 
   function openCapture() {
+    setPendingUsage(undefined);
     setCaptureOpen(true);
   }
 
   function closeCapture() {
     setCaptureOpen(false);
+    setPendingPages([]);
+    setPendingUsage(undefined);
   }
 
   function closeSheets() {
     closeCapture();
-    closeUtility();
+    setActiveUtility(null);
     setTeleprompterOpen(false);
     setShareOpen(false);
     setTelemetryOpen(false);
@@ -202,13 +245,13 @@ export function useAuditWorkflow() {
     request.current = controller;
     const { signal } = controller;
     let pages = "pages" in source ? source.pages : [];
+    const detectionUsage = "pages" in source ? source.detectionUsage : undefined;
     const fast = "key" in source && !source.withScan;
     if ("pages" in source) setScan({ pages, step: 1, fast });
 
     function post(path: string, body: AuditRequest | { sampleKey: AuditSampleKey; fast: boolean }) {
-      const headers: Record<string, string> = { "Content-Type": "application/json", Accept: "text/event-stream" };
-      const passcode = demoPasscode.trim();
-      if (path === "/api/audit" && passcode) headers["x-demo-passcode"] = encodeURIComponent(passcode);
+      const headers = jsonHeaders(path === "/api/audit" ? demoPasscode : "");
+      headers.Accept = "text/event-stream";
       return fetch(path, { method: "POST", headers, body: JSON.stringify(body), signal });
     }
 
@@ -221,7 +264,7 @@ export function useAuditWorkflow() {
     }
 
     function fail(message: string, passcodeError = false) {
-      setScan({ pages, step: 1, fast, error: message, passcodeError });
+      setScan({ pages, detectionUsage, step: 1, fast, error: message, passcodeError });
       showToast(message);
     }
 
@@ -273,7 +316,7 @@ export function useAuditWorkflow() {
               if (signal.aborted) return;
             }
             const entry: Quote = {
-              id, pages, vehicle, result: event.result,
+              id, pages, detectionUsage, vehicle, result: event.result,
               review: { checked: {}, editedPrices: {}, symptomActive: vehicle.hasAbnormalSymptom },
             };
             const record = { ...entry, recent: recentQuote(entry) };
@@ -297,13 +340,13 @@ export function useAuditWorkflow() {
 
   function startLiveAudit(pages: PreparedPage[]) {
     if (!vehicleConfirmed) {
-      closeCapture();
-      pendingLivePages.current = pages;
+      setCaptureOpen(false);
+      setPendingPages(pages);
       setActiveUtility("garage");
-      showToast("请先确认您的车系、里程与车龄，保存后立即开始实单审计");
       return;
     }
-    return runAudit({ pages });
+    // Retry reuses the failed scan's pages. A new submission has its own array.
+    return runAudit({ pages, detectionUsage: pages === scan?.pages ? scan.detectionUsage : undefined });
   }
 
   function startSampleAudit(key: AuditSampleKey, withScan = true) {
@@ -325,11 +368,11 @@ export function useAuditWorkflow() {
     scanAuditedItems: scan?.auditedItems,
     shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, scanPasscodeError: Boolean(scan?.passcodeError), fast: scan?.fast,
     demoPasscode, setDemoPasscode,
-    activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle,
+    activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle, detectionUsage: quote?.detectionUsage,
     isSampleFallback: activeResult?.isSampleFallback ?? false,
     fallbackMode, setFallbackMode, suspectItemId: mismatch?.suspectItemId,
     review, updateReview, summary, recentQuotes, openRecent,
-    captureOpen, openCapture, closeCapture, activeUtility, setActiveUtility, closeUtility,
+    captureOpen, openCapture, closeCapture, pendingPages, detectedVehicle, activeUtility, setActiveUtility, closeUtility,
     teleprompterOpen, setTeleprompterOpen, shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,
   };

@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
-import { reportVehicle, reviewSumCheck } from "@/lib/audit-review";
+import { evidenceHold, formatMoney, reportVehicle, reviewSumCheck } from "@/lib/audit-review";
 import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
@@ -58,7 +58,7 @@ export interface DraggableAuditDrawerProps {
 
 const emptyReview: AuditReviewState = { checked: {}, editedPrices: {}, symptomActive: false };
 const inCents = (price: number) => Math.round(price * 100);
-export const formatMoney = (amount: number) => `¥${amount.toLocaleString("zh-CN", { maximumFractionDigits: 2 })}`;
+export { formatMoney };
 export function netSavingsText({ netSavingsMin, netSavingsMax }: AuditReviewSummary) {
   return netSavingsMin === netSavingsMax ? formatMoney(netSavingsMax)
     : `${formatMoney(netSavingsMin)}–${formatMoney(netSavingsMax).slice(1)}`;
@@ -183,7 +183,7 @@ function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onF
         <p className="ac-brief">{item.plainReason}</p>
         {checking && item.checked && <div className="ac-warn" role="status">
           {item.isSafetyRelated || item.safetyGuardTriggered
-            ? "安全件提醒：请先向顾问索取实测数据或照片，确认后再决定是否取消。"
+            ? `安全件提醒：${evidenceHold}。`
             : "请先核实项目范围、配件规格和工时，再确认是否调整。"}
         </div>}
         <details className="ac-more">

@@ -6,8 +6,10 @@ import { SAMPLE_META, SAMPLES } from "../../data/samples";
 import { applyMaskStrokesToPage, MAX_UPLOAD_PAGES, prepareUploadFiles, type PreparedPage } from "@/lib/image-prep";
 import type { AuditSampleKey } from "@/types/audit";
 import { SheetFrame, type SheetProps } from "./UtilitySheets";
+import { ZoomControls, ZOOM_STEP } from "./ZoomControls";
 
 export interface CaptureSheetProps extends SheetProps {
+  initialPages?: PreparedPage[];
   sampleKey?: AuditSampleKey;
   passcodeRequired?: boolean;
   demoPasscode?: string;
@@ -21,6 +23,7 @@ type Stroke = { points: Point[]; width: number };
 const sampleChoices = [["corolla", "卡罗拉"], ["bmw", "宝马"], ["byd", "比亚迪"]] as const;
 const brushPresets = [["细", 6], ["中", 12], ["粗", 22]] as const;
 const emptyStrokes: Stroke[] = [];
+const MAX_ZOOM = 3;
 
 function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, start = 0) {
   const point = stroke.points[start];
@@ -50,10 +53,13 @@ export function CaptureSheet(props: CaptureSheetProps) {
 
 function CaptureContent({
   sampleKey = "corolla", passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange,
-  onSubmitPages, onTrySample, onClose,
+  initialPages = [], onSubmitPages, onTrySample, onClose,
 }: CaptureSheetProps) {
-  const [pages, setPages] = useState<PreparedPage[]>([]);
-  const [activeId, setActiveId] = useState<string>();
+  const [pages, setPages] = useState(initialPages);
+  const [activeId, setActiveId] = useState<string | undefined>(initialPages[0]?.id);
+  const [zoom, setZoom] = useState(1);
+  const [dragMode, setDragMode] = useState(false);
+  const canPan = zoom > 1 && dragMode;
   const [brushes, setBrushes] = useState<Record<string, Stroke[]>>({});
   const [brushSize, setBrushSize] = useState(10);
   const [busy, setBusy] = useState<"loading" | "submitting" | null>(null);
@@ -62,6 +68,8 @@ function CaptureContent({
   const cameraInput = useRef<HTMLInputElement>(null);
   const pickerInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const pan = useRef<{ id: number; x: number; y: number } | null>(null);
   const pending = useRef(false);
   const mounted = useRef(false);
   const liveStroke = useRef<{ pointerId: number; pageId: string; stroke: Stroke } | null>(null);
@@ -73,6 +81,27 @@ function CaptureContent({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    const layer = viewport.current;
+    if (!layer) return;
+    function wheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      if (liveStroke.current || pan.current) return;
+      setZoom(value => Math.min(MAX_ZOOM, Math.max(1, value - Math.sign(event.deltaY) * ZOOM_STEP)));
+    }
+    // React's delegated wheel listener is passive and cannot suppress browser zoom.
+    layer.addEventListener("wheel", wheel, { passive: false });
+    return () => layer.removeEventListener("wheel", wheel);
+  }, [activeId]);
+
+  useLayoutEffect(() => {
+    pan.current = null;
+    setZoom(1);
+    setDragMode(false);
+    viewport.current?.scrollTo({ top: 0, left: 0 });
+  }, [activeId]);
 
   useLayoutEffect(() => {
     const surface = canvas.current;
@@ -132,9 +161,15 @@ function CaptureContent({
     };
   }
 
-  function startStroke(event: PointerEvent<HTMLCanvasElement>) {
-    if (!active || pending.current || !event.isPrimary || event.button !== 0 || liveStroke.current) return;
+  function startGesture(event: PointerEvent<HTMLCanvasElement>) {
+    if (!active || pending.current || !event.isPrimary || event.button !== 0 || liveStroke.current || pan.current) return;
     const surface = event.currentTarget;
+    if (canPan && viewport.current) {
+      const { scrollLeft, scrollTop } = viewport.current;
+      pan.current = { id: event.pointerId, x: scrollLeft + event.clientX, y: scrollTop + event.clientY };
+      surface.setPointerCapture(event.pointerId);
+      return;
+    }
     const context = surface.getContext("2d");
     if (!context) return;
     const stroke = {
@@ -146,7 +181,12 @@ function CaptureContent({
     paintStroke(context, stroke);
   }
 
-  function moveStroke(event: PointerEvent<HTMLCanvasElement>) {
+  function moveGesture(event: PointerEvent<HTMLCanvasElement>) {
+    if (pan.current?.id === event.pointerId && viewport.current) {
+      viewport.current.scrollLeft = pan.current.x - event.clientX;
+      viewport.current.scrollTop = pan.current.y - event.clientY;
+      return;
+    }
     const drawing = liveStroke.current;
     if (!drawing || event.pointerId !== drawing.pointerId) return;
     const surface = event.currentTarget;
@@ -159,10 +199,14 @@ function CaptureContent({
     paintStroke(context, drawing.stroke, start);
   }
 
-  function finishStroke(event: PointerEvent<HTMLCanvasElement>) {
+  function finishGesture(event: PointerEvent<HTMLCanvasElement>) {
+    if (pan.current?.id === event.pointerId) {
+      pan.current = null;
+      return;
+    }
     const drawing = liveStroke.current;
     if (!drawing || event.pointerId !== drawing.pointerId) return;
-    if (event.type === "pointerup") moveStroke(event);
+    if (event.type === "pointerup") moveGesture(event);
     liveStroke.current = null;
     setBrushes(previous => ({
       ...previous, [drawing.pageId]: [...(previous[drawing.pageId] ?? []), drawing.stroke],
@@ -198,7 +242,6 @@ function CaptureContent({
       }
       if (!mounted.current) return;
       await onSubmitPages(redacted);
-      if (mounted.current) onClose();
     } catch {
       if (mounted.current) setError("无法开始审计，请检查图片后重试。");
     } finally {
@@ -256,13 +299,22 @@ function CaptureContent({
         </span>
         <span className="doc-stage tabular text-[10.5px]">{brushSize}px</span>
       </div>
-      <div className="qr-brush-wrap" style={{ width: `min(100%, ${active.width / active.height * 360}px)` }}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={active.dataUrl} alt={`待审计报价单第 ${active.pageIndex + 1} 页`} width={active.width} height={active.height} draggable={false} />
-        <canvas ref={canvas} className="qr-brush" width={active.width} height={active.height}
-          aria-label={`第 ${active.pageIndex + 1} 页隐私涂抹画布`}
-          onPointerDown={startStroke} onPointerMove={moveStroke} onPointerUp={finishStroke}
-          onPointerCancel={finishStroke} onLostPointerCapture={finishStroke} />
+      <div className="qr-capture-toolbar">
+        <ZoomControls zoom={zoom} max={MAX_ZOOM} onChange={setZoom} />
+        {zoom > 1 && <div className="qr-filter !mb-0" role="group" aria-label="预览操作">
+          <button type="button" className="icon-pill-btn" aria-pressed={!dragMode} onClick={() => setDragMode(false)}>涂抹</button>
+          <button type="button" className="icon-pill-btn" aria-pressed={dragMode} onClick={() => setDragMode(true)}>拖动查看</button>
+        </div>}
+      </div>
+      <div ref={viewport} className="max-h-[360px] overflow-auto overscroll-contain">
+        <div className="qr-brush-wrap" style={{ width: `min(${zoom * 100}%, ${active.width / active.height * 360 * zoom}px)` }}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={active.dataUrl} alt={`待审计报价单第 ${active.pageIndex + 1} 页`} width={active.width} height={active.height} draggable={false} />
+          <canvas ref={canvas} className="qr-brush" data-pan={canPan} width={active.width} height={active.height}
+            aria-label={`第 ${active.pageIndex + 1} 页隐私涂抹画布`}
+            onPointerDown={startGesture} onPointerMove={moveGesture} onPointerUp={finishGesture}
+            onPointerCancel={finishGesture} onLostPointerCapture={finishGesture} />
+        </div>
       </div>
     </> : <div className="paper-sheet">
       <div className="paper-head"><div className="paper-dealer">{SAMPLE_META[picker].vehicle} · 保养预估单</div></div>
@@ -273,7 +325,7 @@ function CaptureContent({
     </div>}
     <p className="mt-1.5 text-[11px] text-[var(--ink-3)]">
       支持单页或连续添加最多 3 页报价单照片，长边自动压缩至 1440px、每页小于 400 KB。
-      {active && " 在预览图上滑动即可本地涂抹车牌、姓名和手机号，可随时调细画笔。"}
+      {active && (canPan ? " 拖动查看细节，切回「涂抹」可遮挡隐私。" : " 在预览图上滑动即可本地涂抹车牌、姓名和手机号，可随时调细画笔。")}
     </p>
     {passcodeRequired && <label className="mt-2.5 block text-[11px] text-[var(--ink-2)]">
       <span>真实审单体验口令（体验下方内置样单免口令）</span>

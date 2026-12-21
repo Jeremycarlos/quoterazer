@@ -1,9 +1,9 @@
 import { z } from "zod/v4";
 import { STAGE1_SYSTEM_PROMPT, buildStage1UserPrompt } from "../prompts/stage1.ts";
-import { AuditRequestSchema, Stage1OutputSchema, type AuditRequest } from "../types/audit.ts";
+import { AuditRequestSchema, Stage1OutputSchema, type AuditRequest, type Stage1Output } from "../types/audit.ts";
 import { generateValidated, type GenerateObjectImpl, type ResolvedModel } from "./providers.ts";
 
-function stripNulls(record: unknown): unknown {
+export function stripNulls(record: unknown): unknown {
   if (!record || typeof record !== "object" || Array.isArray(record)) return record;
   return Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null));
 }
@@ -75,37 +75,60 @@ export async function runStage1Vision({
   if (stage1.isValidAutoQuote && [...stage1.privacyBoxes, ...stage1.lineItems].some(row => row.pageIndex >= pages.length)) {
     throw new Error("识别页码超出上传页数");
   }
-  const guardedStage1 = stage1.isValidAutoQuote ? downgradeOverlappingLineBoxes(stage1) : stage1;
+  const guardedStage1 = stage1.isValidAutoQuote ? guardLineBoxGeometry(stage1) : stage1;
   return { stage1: guardedStage1, latencyMs: Date.now() - start, inputTokens, outputTokens, modelId: model.modelId, retries: 0 };
 }
 
-function overlapRatio(a: readonly [number, number, number, number], b: readonly [number, number, number, number]): number {
-  const ih = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
-  const iw = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
-  const inter = ih * iw;
-  if (inter <= 0) return 0;
-  const areaA = (a[2] - a[0]) * (a[3] - a[1]);
-  const areaB = (b[2] - b[0]) * (b[3] - b[1]);
-  const minArea = Math.min(areaA, areaB);
-  return minArea > 0 ? inter / minArea : 0;
+function median(values: number[]) {
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
 }
 
-// Downgrade implausibly overlapping row boxes so SpatialReceiptCanvas activates its fallback.
-function downgradeOverlappingLineBoxes(stage1: z.infer<typeof Stage1OutputSchema>) {
-  const colliding = new Set<number>();
-  const items = stage1.lineItems;
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      if (items[i].pageIndex === items[j].pageIndex && overlapRatio(items[i].box2d, items[j].box2d) > 0.5) {
-        colliding.add(i);
-        colliding.add(j);
+function guardLineBoxGeometry(stage1: Stage1Output): Stage1Output {
+  const unreliable = new Set<string>();
+  for (const pageIndex of new Set(stage1.lineItems.map(item => item.pageIndex))) {
+    const rows = stage1.lineItems.filter(item => item.pageIndex === pageIndex)
+      .sort((a, b) => a.seq - b.seq)
+      .map(({ id, box2d: [top, left, bottom, right] }) => ({
+        id, top, left, bottom, right, height: bottom - top, width: right - left, yCenter: (top + bottom) / 2,
+      }));
+
+    // Dense tables can drift as a whole even when no two boxes touch.
+    if (rows.length >= 8) {
+      const span = Math.max(...rows.map(row => row.bottom)) - Math.min(...rows.map(row => row.top));
+      if (median(rows.map(row => row.width)) < 420 || span < rows.length * 16) {
+        for (const row of rows) unreliable.add(row.id);
+        continue;
+      }
+    }
+    if (rows.length >= 4) {
+      const typical = median(rows.map(row => row.height));
+      for (const { id, height } of rows) {
+        if (height > 260 || height > typical * 2.8 || height < typical * 0.35) unreliable.add(id);
+      }
+    }
+    for (let i = 0; i < rows.length; i++) {
+      const a = rows[i];
+      for (let j = i + 1; j < rows.length; j++) {
+        const b = rows[j];
+        const h = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+        const w = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+        const overlapRatio = h * w / Math.min(a.height * a.width, b.height * b.width);
+        const badOrder = j === i + 1 && (b.yCenter < a.yCenter - 5 ||
+          (w > 0 && h / Math.min(a.height, b.height) > 0.45));
+        if (overlapRatio > 0.35 || badOrder) {
+          unreliable.add(a.id);
+          unreliable.add(b.id);
+        }
       }
     }
   }
-  if (!colliding.size) return stage1;
+  if (!unreliable.size) return stage1;
   return {
     ...stage1,
-    lineItems: items.map((item, i) => colliding.has(i) ? { ...item, boxConfidence: Math.min(item.boxConfidence, 0.45) } : item),
+    lineItems: stage1.lineItems.map(item => unreliable.has(item.id)
+      ? { ...item, boxConfidence: Math.min(item.boxConfidence, 0.45) } : item),
   };
 }
 
