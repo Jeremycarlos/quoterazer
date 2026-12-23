@@ -15,12 +15,6 @@ export const verdictPresentation: Record<Verdict, { tone: string; label: string 
   standard_keep: { tone: "keep", label: "手册常规" },
 };
 
-const chipColors: Record<string, CSSProperties> = {
-  cut: { background: "#FEF2F2", color: "#B91C1C" },
-  diy: { background: "#FFFBEB", color: "#B45309" },
-  verify: { background: "#EFF6FF", color: "#1D4ED8" },
-};
-
 export function boxStyle([yMin, xMin, yMax, xMax]: Box2D): CSSProperties {
   return {
     top: `${yMin / 10}%`, left: `${xMin / 10}%`,
@@ -59,21 +53,27 @@ export function SpatialReceiptCanvas({
   const suppressClick = useRef(false);
   const [panning, setPanning] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [showOverlays, setShowOverlays] = useState(true);
   const sample = sampleKey ? SAMPLE_META[sampleKey] : undefined;
   const lines = stage1?.lineItems ?? (sampleKey ? SAMPLES[sampleKey].stage1.lineItems : []);
   const byId = new Map(items.map(item => [item.itemId, item]));
-  const sampleItems = sampleKey ? new Map(SAMPLES[sampleKey].stage2.auditedItems.map(item => [item.itemId, item])) : undefined;
-  const lowConfidence = lines.some(line => line.boxConfidence < 0.6);
-  const fallback = fallbackMode || lowConfidence;
 
   useEffect(() => {
     const layer = viewport.current;
     const before = topSpacer.current;
     const after = bottomSpacer.current;
     if (!layer || !before || !after) return;
-    if (!spotlightId) {
+    if (!spotlightId || pages.length > 0) {
       before.style.height = after.style.height = "";
+    }
+    if (!spotlightId) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth";
+    if (pages.length > 0) {
+      const pageIndex = lines.find(line => line.id === spotlightId)?.pageIndex;
+      if (pageIndex === undefined) return;
+      const photos = layer.querySelectorAll<HTMLElement>("[data-page]");
+      const photo = Array.from(photos).find(node => node.dataset.page === String(pageIndex));
+      // Align each page just below the sticky zoom controls, like the first page.
+      if (photo) layer.scrollTo({ top: photo.offsetTop - photos[0].offsetTop, behavior });
       return;
     }
     function scrollPaperRowIntoView() {
@@ -93,12 +93,7 @@ export function SpatialReceiptCanvas({
       const target = Math.max(0, center + topSpace - midpoint);
       const padding = Number.parseFloat(window.getComputedStyle(layer).paddingBottom) || 0;
       after.style.height = `${Math.max(0, Math.ceil(target + layer.clientHeight - after.offsetTop - padding))}px`;
-      layer.scrollTo({
-        top: target,
-        left: zoom > 1 ? layer.scrollLeft + bounds.left - layer.getBoundingClientRect().left +
-          (bounds.width - layer.clientWidth) / 2 : 0,
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
-      });
+      layer.scrollTo({ top: target, left: 0, behavior });
     }
     const initialFrame = requestAnimationFrame(scrollPaperRowIntoView);
     let settleTimer: number | undefined;
@@ -112,7 +107,7 @@ export function SpatialReceiptCanvas({
       window.clearTimeout(settleTimer);
       observer.disconnect();
     };
-  }, [spotlightId, spotlightRequest, fallback, pages.length, sampleKey, lines.length, zoom, showOverlays]);
+  }, [spotlightId, spotlightRequest, pages.length, lines]);
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0) return;
@@ -162,39 +157,21 @@ export function SpatialReceiptCanvas({
     }}>
     <div className={`receipt-tools ${pages.length ? "sticky left-3 top-0 z-10 flex-wrap bg-[var(--bg-app)]" : ""}`}>
       {pages.length > 0 && <ZoomControls zoom={zoom} max={2.5} onChange={setZoom} />}
-      {pages.length > 0 && !fallback && <button type="button" className="icon-pill-btn"
-        aria-pressed={showOverlays} onClick={() => setShowOverlays(visible => !visible)}>
-        {showOverlays ? "隐藏叠框" : "显示叠框"}
-      </button>}
       <span className="text-[10.5px] text-[var(--ink-3)]">
         {pages.length > 1 && `共 ${pages.length} 页 · `}{zoom > 1 ? "拖动查看原单" : "可按住原单上下拖动"}
       </span>
     </div>
-    {fallback && <div className="fallback-strip visible" role="status">
-      {lowConfidence
-        ? <><strong>定位防错位降级：</strong>该单明细密集或框位置信度偏低，已关闭叠框防误导，可放大原单或上拉清单核价。</>
-        : <><strong>兜底模式：</strong>已关闭叠框防错位，请上拉清单核价。</>}
+    {fallbackMode && <div className="fallback-strip visible" role="status">
+      低置信降级演示：识别置信度偏低时，请放大原单人工核对每项金额。
     </div>}
     <div ref={topSpacer} aria-hidden="true" />
     {pages.length > 0 ? [...pages].sort((a, b) => a.pageIndex - b.pageIndex).map((page, index) =>
       <Fragment key={page.id}>
         {index > 0 && <div className="qr-page-break">—— 第 {page.pageIndex + 1} 页 ——</div>}
-        <div className="qr-photo" style={{ width: `${zoom * 100}%` }}>
+        <div className="qr-photo" data-page={page.pageIndex} style={{ width: `${zoom * 100}%` }}>
           {/* Keep the displayed pixels identical to those sent to Stage 1. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={page.dataUrl} alt={`报价单第 ${page.pageIndex + 1} 页`} width={page.width} height={page.height} draggable={false} />
-          {!fallback && showOverlays && lines.filter(line => line.pageIndex === page.pageIndex).map(line => {
-            const item = byId.get(line.id);
-            const verdict = item?.verdict ?? "standard_keep";
-            const { tone, label } = verdictPresentation[verdict];
-            return <button type="button" key={line.id} data-pid={line.id}
-              className={`p-row qr-box hl-${tone} ${spotlightId === line.id ? "spotlight" : ""}`}
-              style={{ ...boxStyle(line.box2d), bottom: "auto", borderBottom: 0 }}
-              aria-label={`第 ${line.seq} 项，${line.rawName}`} onClick={() => onSpotlight?.(line.id)}>
-              {verdict !== "standard_keep" && <span className="p-chip" style={chipColors[tone]}>#{line.seq}</span>}
-              <span className="sr-only">{label}</span>
-            </button>;
-          })}
           {maskPii && stage1?.privacyBoxes.filter(box => box.pageIndex === page.pageIndex).map((box, i) =>
             <span key={i} className="qr-pii" style={boxStyle(box.box2d)}>
               <span className="pii-tag" title="隐私已遮蔽"><LockKeyhole size={9} aria-label="已脱敏" /></span>
@@ -217,16 +194,12 @@ export function SpatialReceiptCanvas({
       </div>}
       {lines.map((line, i) => {
         const item = byId.get(line.id);
-        const verdict = item?.verdict ?? sampleItems?.get(line.id)?.verdict ?? "standard_keep";
-        const { tone, label } = verdictPresentation[verdict];
         const pageBreak = i > 0 && lines[i - 1].pageIndex !== line.pageIndex;
         return <Fragment key={line.id}>
           {pageBreak && <div className="qr-page-break">—— 第 {line.pageIndex + 1} 页（工时与耗材续页 · 自动拼接） ——</div>}
-          <button type="button" className={`p-row ${fallback ? "no-hl" : `hl-${tone}`} ${spotlightId === line.id ? "spotlight" : ""}`}
+          <button type="button" className={`p-row${spotlightId === line.id ? " spotlight" : ""}`}
             data-pid={line.id} onClick={() => onSpotlight?.(line.id)}>
-            <span className="p-name">{line.seq}. {line.rawName}
-              {!fallback && verdict !== "standard_keep" && <span className="p-chip" style={chipColors[tone]}>#{line.seq} {label}</span>}
-            </span>
+            <span className="p-name">{line.seq}. {line.rawName}</span>
             <span className="p-price tabular">¥{item?.price ?? line.quotedPrice}</span>
           </button>
         </Fragment>;

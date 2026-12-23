@@ -718,19 +718,11 @@ const prototypeStyles = `
   border-bottom: 1px solid #EEF2F6;
   cursor: pointer;
 }
-.qr-stage .p-row.hl-cut { background: rgba(220, 38, 38, 0.08); box-shadow: inset 3px 0 0 #DC2626; }
-.qr-stage .p-row.hl-diy { background: rgba(217, 119, 6, 0.09); box-shadow: inset 3px 0 0 #D97706; }
-.qr-stage .p-row.hl-verify { background: rgba(37, 99, 235, 0.09); box-shadow: inset 3px 0 0 #2563EB; }
-.qr-stage .p-row.hl-keep { background: transparent; }
 .qr-stage .p-row.spotlight {
-  outline: 2px solid #E11D2E;
-  outline-offset: -2px;
-  background: rgba(225, 29, 46, 0.13) !important;
+  box-shadow: inset 0 0 0 2px #64748B;
   border-radius: 4px;
 }
-.qr-stage .p-row.no-hl { background: transparent !important; box-shadow: none !important; outline: none !important; }
 .qr-stage .p-name { font-size: 11.5px; color: #0F172A; line-height: 1.3; }
-.qr-stage .p-chip { display: inline-block; font-size: 9px; font-weight: 600; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
 .qr-stage .p-price { font-size: 12px; font-weight: 700; color: #0F172A; flex-shrink: 0; }
 .qr-stage .paper-total {
   display: flex; justify-content: space-between;
@@ -1195,8 +1187,6 @@ const prototypeStyles = `
 .qr-stage .p-row { width: 100%; text-align: left; }
 .qr-stage .qr-photo { position: relative; overflow: hidden; isolation: isolate; border-radius: 7px; background: #fff; }
 .qr-stage .qr-photo > img { display: block; width: 100%; height: auto; pointer-events: none; }
-.qr-stage .qr-box { position: absolute; padding: 0; display: flex; justify-content: flex-start; align-items: start; }
-.qr-stage .qr-box .p-chip { margin: 0; pointer-events: none; }
 .qr-stage .qr-pii { position: absolute; z-index: 2; overflow: hidden; }
 .qr-stage .qr-pii .pii-tag { display: flex; inset: 0; background: rgba(241,245,249,.93); backdrop-filter: blur(8px); }
 .qr-stage .qr-page-break {

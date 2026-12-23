@@ -28,9 +28,7 @@ export function LaserScanTransition({
 }: LaserScanTransitionProps) {
   const page = pages?.[0];
   const key = sampleKey ?? "corolla";
-  const sample = SAMPLES[key];
-  const rows = auditedItems ?? (page ? [] : sample.stage2.auditedItems);
-  const byId = new Map(rows.map(item => [item.itemId, item.verdict]));
+  const rows = auditedItems ?? SAMPLES[key].stage2.auditedItems;
   const title = page ? "报价单预览" : `${SAMPLE_META[key].vehicle} · 保养预估单`;
 
   return <section className="screen active" aria-label="扫描审计">
@@ -49,11 +47,6 @@ export function LaserScanTransition({
             {/* The JPEG has already been resized and redacted in the capture flow. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img className="qr-scan-image" src={page.dataUrl} alt={title} />
-            {step === 2 && stage1?.lineItems.filter(line => line.pageIndex === page.pageIndex && line.boxConfidence >= 0.6).map(line => {
-              const verdict = byId.get(line.id);
-              return verdict && highlight[verdict] ? <span key={line.id} aria-hidden="true"
-                className={`qr-box scan-row-mock ${highlight[verdict]}`} style={boxStyle(line.box2d)} /> : null;
-            })}
             {stage1?.privacyBoxes.filter(box => box.pageIndex === page.pageIndex).map((box, i) =>
               <span key={i} className="qr-pii" style={boxStyle(box.box2d)}><span className="pii-tag"><LockKeyhole size={9} aria-hidden="true" /><span className="sr-only">已脱敏</span></span></span>)}
           </> : <>

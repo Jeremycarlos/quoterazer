@@ -316,12 +316,6 @@ export function useAuditWorkflow() {
             fail(event.message || "审单未完成，请重试或体验示例单。");
             return;
           case "complete": {
-            window.clearTimeout(timer);
-            if (pages.length && !fast && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-              setScan({ pages, step: 2, fast, stage1: event.result.stage1, auditedItems: event.result.stage2.auditedItems });
-              await new Promise<void>(resolve => window.setTimeout(resolve, 380));
-              if (signal.aborted) return;
-            }
             const entry: Quote = {
               id, pages, detectionUsage, vehicle, result: event.result, noApiKeyFallback,
               review: { checked: {}, editedPrices: {}, symptomActive: vehicle.hasAbnormalSymptom },
