@@ -1,26 +1,21 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
-import { Camera, Image as ImageIcon, LockKeyhole, Trash2, Undo2 } from "lucide-react";
-import { SAMPLE_META, SAMPLES } from "../../data/samples";
+import { Camera, Image as ImageIcon, Trash2, Undo2 } from "lucide-react";
 import { applyMaskStrokesToPage, MAX_UPLOAD_PAGES, prepareUploadFiles, type PreparedPage } from "@/lib/image-prep";
-import type { AuditSampleKey } from "@/types/audit";
 import { SheetFrame, type SheetProps } from "./UtilitySheets";
 import { ZoomControls, ZOOM_STEP } from "./ZoomControls";
 
 export interface CaptureSheetProps extends SheetProps {
   initialPages?: PreparedPage[];
-  sampleKey?: AuditSampleKey;
   passcodeRequired?: boolean;
   demoPasscode?: string;
   onDemoPasscodeChange?: (value: string) => void;
   onSubmitPages: (pages: PreparedPage[]) => void | Promise<void>;
-  onTrySample: (key: AuditSampleKey) => void;
 }
 
 type Point = { x: number; y: number };
 type Stroke = { points: Point[]; width: number };
-const sampleChoices = [["corolla", "卡罗拉"], ["bmw", "宝马"], ["byd", "比亚迪"]] as const;
 const brushPresets = [["细", 6], ["中", 12], ["粗", 22]] as const;
 const emptyStrokes: Stroke[] = [];
 const MAX_ZOOM = 3;
@@ -52,8 +47,7 @@ export function CaptureSheet(props: CaptureSheetProps) {
 }
 
 function CaptureContent({
-  sampleKey = "corolla", passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange,
-  initialPages = [], onSubmitPages, onTrySample, onClose,
+  passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange, initialPages = [], onSubmitPages,
 }: CaptureSheetProps) {
   const [pages, setPages] = useState(initialPages);
   const [activeId, setActiveId] = useState<string | undefined>(initialPages[0]?.id);
@@ -64,7 +58,6 @@ function CaptureContent({
   const [brushSize, setBrushSize] = useState(10);
   const [busy, setBusy] = useState<"loading" | "submitting" | null>(null);
   const [error, setError] = useState("");
-  const [picker, setPicker] = useState<AuditSampleKey>(sampleKey);
   const cameraInput = useRef<HTMLInputElement>(null);
   const pickerInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -257,15 +250,15 @@ function CaptureContent({
       accept="image/*" multiple onChange={selectFiles} />
     <div className="qr-capture-toolbar">
       <div className="flex flex-1 flex-wrap gap-1.5">
-        <button type="button" className="custom-file-btn flex-1 justify-center"
+        <button type="button" className="custom-file-btn flex-auto justify-center"
           disabled={busy !== null || maxed} onClick={() => cameraInput.current?.click()}>
           <Camera size={14} aria-hidden="true" />
           {busy === "loading" ? "处理中…" : maxed ? "已达 3 页" : pages.length ? `续拍（${pages.length}/${MAX_UPLOAD_PAGES}）` : "直接拍照"}
         </button>
-        <button type="button" className="custom-file-btn flex-1 justify-center"
+        <button type="button" className="custom-file-btn flex-auto justify-center"
           disabled={busy !== null || maxed} onClick={() => pickerInput.current?.click()}>
           <ImageIcon size={14} aria-hidden="true" />
-          {busy === "loading" ? "处理中…" : maxed ? "已达 3 页" : pages.length ? "继续选图" : "选图（最多 3 页）"}
+          {busy === "loading" ? "处理中…" : maxed ? "已达 3 页" : pages.length ? "继续选图" : "相册选图（最多 3 页）"}
         </button>
       </div>
       {active && <button type="button" className="ms-close inline-flex items-center gap-1" onClick={removePage} disabled={busy !== null}><Trash2 size={12} aria-hidden="true" />移除此页</button>}
@@ -274,7 +267,7 @@ function CaptureContent({
       {pages.map(page => <button type="button" key={page.id} aria-pressed={activeId === page.id} className="icon-pill-btn"
         disabled={busy !== null} onClick={() => setActiveId(page.id)}>第 {page.pageIndex + 1} 页</button>)}
     </div>}
-    {active ? <>
+    {active && <>
       <div className="qr-capture-toolbar">
         <span className="doc-stage tabular">{active.width} × {active.height} · {(active.sizeBytes / 1000).toFixed(1)} KB</span>
         <div className="flex gap-1">
@@ -316,34 +309,21 @@ function CaptureContent({
             onPointerCancel={finishGesture} onLostPointerCapture={finishGesture} />
         </div>
       </div>
-    </> : <div className="paper-sheet">
-      <div className="paper-head"><div className="paper-dealer">{SAMPLE_META[picker].vehicle} · 保养预估单</div></div>
-      <div className="paper-meta"><span>车牌：<LockKeyhole size={10} className="inline" aria-label="已脱敏" /></span><span>手机：<LockKeyhole size={10} className="inline" aria-label="已脱敏" /></span></div>
-      {SAMPLES[picker].stage1.lineItems.map(item => <div key={item.id} className="p-row">
-        <span className="p-name">{item.seq}. {item.rawName}</span><span className="p-price tabular">¥{item.quotedPrice}</span>
-      </div>)}
-    </div>}
+    </>}
     <p className="mt-1.5 text-[11px] text-[var(--ink-3)]">
-      支持单页或连续添加最多 3 页报价单照片，长边自动压缩至 1440px、每页小于 400 KB。
-      {active && (canPan ? " 拖动查看细节，切回「涂抹」可遮挡隐私。" : " 在预览图上滑动即可本地涂抹车牌、姓名和手机号，可随时调细画笔。")}
+      长边自动压缩至 1440px，每页小于 400 KB。
+      {canPan ? "拖动查看细节，切回「涂抹」可遮挡隐私。" : "提交前可在预览图上涂抹车牌、姓名和手机号。"}
     </p>
     {passcodeRequired && <label className="mt-2.5 block text-[11px] text-[var(--ink-2)]">
-      <span>真实审单体验口令（体验下方内置样单免口令）</span>
+      <span>真实审单体验口令</span>
       <input type="password" autoComplete="off" value={demoPasscode} disabled={busy !== null}
         placeholder="输入简历所附体验口令"
         onChange={event => onDemoPasscodeChange?.(event.target.value)}
         className="mt-1 w-full rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--brand)]" />
     </label>}
     {error && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">{error}</p>}
-    <button type="button" className="ms-primary-btn" disabled={!pages.length || busy !== null || (passcodeRequired && !demoPasscode.trim())}
-      onClick={submit}>{busy === "submitting" ? "正在合成隐私涂抹…" : "开始 AI 审计"}</button>
-    <div className="mt-3 flex flex-wrap items-center gap-2">
-      <select aria-label="选择体验样单" className="icon-pill-btn" value={picker} disabled={busy !== null}
-        onChange={event => setPicker(event.target.value as AuditSampleKey)}>
-        {sampleChoices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>
-      <button type="button" className="ms-close" disabled={busy !== null} onClick={() => { onClose(); onTrySample(picker); }}>体验示例单</button>
-    </div>
+    {active && <button type="button" className="ms-primary-btn" disabled={busy !== null || (passcodeRequired && !demoPasscode.trim())}
+      onClick={submit}>{busy === "submitting" ? "正在合成隐私涂抹…" : "开始 AI 审计"}</button>}
   </>;
 }
 

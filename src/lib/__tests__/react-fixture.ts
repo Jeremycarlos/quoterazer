@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import type { TestContext } from "node:test";
-import { act, Children, createElement, isValidElement, type JSX, type ReactNode } from "react";
+import { act, Children, cloneElement, createElement, isValidElement, type JSX, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import ts from "typescript";
 
@@ -24,11 +24,12 @@ const loader = registerHooks({
     return { format: "module", source: outputText, shortCircuit: true };
   },
 });
-export const { GarageSheet, PmTelemetrySheet } = await import("../../components/UtilitySheets.tsx");
+export const { CopyButton, GarageSheet, PmTelemetrySheet } = await import("../../components/UtilitySheets.tsx");
 export const { SpatialReceiptCanvas } = await import("../../components/SpatialReceiptCanvas.tsx");
-export const { computeAuditSummary } = await import("../../components/DraggableAuditDrawer.tsx");
+export const { computeAuditSummary, DraggableAuditDrawer } = await import("../../components/DraggableAuditDrawer.tsx");
 export const { QuoteRazorApp } = await import("../../components/QuoteRazorApp.tsx");
 export const { CaptureSheet } = await import("../../components/CaptureSheet.tsx");
+export const { CopilotChatSheet } = await import("../../components/CopilotChatSheet.tsx");
 loader.deregister();
 
 // Use React's state and effect lifecycles without mounting host elements in Node.
@@ -54,4 +55,13 @@ export function renderProbe<T>(t: TestContext, read: () => T) {
 export function elements(node: ReactNode): JSX.Element[] {
   return Children.toArray(node).flatMap(child =>
     isValidElement<{ children?: ReactNode }>(child) ? [child, ...elements(child.props.children)] : []);
+}
+
+// Run the open sheet's stateful child in the probe, keeping SheetFrame for static markup.
+export function renderSheetProbe(t: TestContext, read: () => JSX.Element) {
+  return renderProbe(t, () => {
+    const sheet = read();
+    const child = sheet.props.children;
+    return cloneElement(sheet, {}, child.type(child.props));
+  });
 }

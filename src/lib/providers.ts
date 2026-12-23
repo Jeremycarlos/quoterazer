@@ -1,7 +1,10 @@
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateObject, wrapLanguageModel, type LanguageModel, type Prompt } from "ai";
-import type { z } from "zod/v4";
+import {
+  generateObject, JSONParseError, NoObjectGeneratedError, TypeValidationError, wrapLanguageModel,
+  type LanguageModel, type Prompt,
+} from "ai";
+import { z } from "zod/v4";
 import type { AuditRequest } from "../types/audit.ts";
 
 type Override = AuditRequest["modelOverride"];
@@ -111,31 +114,64 @@ export type GenerateObjectImpl = (options: GenerationOptions) => Promise<{
   usage?: { inputTokens?: number; outputTokens?: number };
 }>;
 
+function isRecoverableValidationError(error: unknown) {
+  const failure = NoObjectGeneratedError.isInstance(error) ? error.cause : error;
+  const invalidJson = failure instanceof SyntaxError && /json/i.test(failure.message);
+  if (!(invalidJson || failure instanceof z.ZodError ||
+    JSONParseError.isInstance(failure) || TypeValidationError.isInstance(failure))) return false;
+
+  // Refusals and gateway errors can surface as parse failures.
+  const seen = new Set<unknown>();
+  let cause: unknown = error;
+  while (cause && typeof cause === "object" && !seen.has(cause)) {
+    seen.add(cause);
+    const issue = cause as {
+      finishReason?: string; status?: number; statusCode?: number; response?: { status?: number }; cause?: unknown;
+    };
+    const { finishReason } = issue;
+    if (finishReason === "content-filter" || finishReason === "content_filter" || finishReason === "refusal") return false;
+    if (NoObjectGeneratedError.isInstance(cause) && !cause.text?.trim()) return false;
+    const status = issue.statusCode ?? issue.status ?? issue.response?.status;
+    if (status !== undefined && status >= 400) return false;
+    cause = issue.cause;
+  }
+  return true;
+}
+
 export async function generateValidated<T>(
   model: ResolvedModel, schema: z.ZodType<T>, prompt: Prompt,
   generateObjectImpl?: GenerateObjectImpl, timeoutMs = 30_000, signal?: AbortSignal,
+  { maxRetries = 1 }: { maxRetries?: 0 | 1 } = {},
 ) {
+  const deadline = Date.now() + timeoutMs;
   const timeout = AbortSignal.timeout(timeoutMs);
   const abortSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
   const options = { ...prompt, model: model.model, maxRetries: 0, abortSignal };
-  try {
-    // Stage 1 contains coordinate tuples, which cannot be expressed in
-    // Gemini's schema subset. Use JSON mode there and validate locally.
-    const result = generateObjectImpl
-      ? await generateObjectImpl({ ...options, schema })
-      : await generateObject({
-          ...options, schema,
-          providerOptions: model.provider === "google" ? { google: { structuredOutputs: !prompt.messages } } : undefined,
-        });
-    abortSignal.throwIfAborted();
-    const object = typeof result.object === "string" ? JSON.parse(result.object) : result.object;
-    return {
-      value: schema.parse(object),
-      inputTokens: result.usage?.inputTokens ?? 0,
-      outputTokens: result.usage?.outputTokens ?? 0,
-    };
-  } catch {
-    // SDK errors can contain request headers, image bytes and model responses.
-    throw new Error(abortSignal.aborted ? "模型请求超时或已取消" : "模型请求或输出校验失败");
+  let inputTokens = 0, outputTokens = 0;
+  for (let retries = 0; retries <= maxRetries; retries++) {
+    try {
+      abortSignal.throwIfAborted();
+      // Stage 1 contains coordinate tuples, which cannot be expressed in
+      // Gemini's schema subset. Use JSON mode there and validate locally.
+      const result = generateObjectImpl
+        ? await generateObjectImpl({ ...options, schema })
+        : await generateObject({
+            ...options, schema,
+            providerOptions: model.provider === "google" ? { google: { structuredOutputs: !prompt.messages } } : undefined,
+          });
+      abortSignal.throwIfAborted();
+      inputTokens += result.usage?.inputTokens ?? 0;
+      outputTokens += result.usage?.outputTokens ?? 0;
+      const object = typeof result.object === "string" ? JSON.parse(result.object) : result.object;
+      return { value: schema.parse(object), inputTokens, outputTokens, retries };
+    } catch (error) {
+      if (abortSignal.aborted || deadline - Date.now() < 8_000 || !isRecoverableValidationError(error)) break;
+      if (NoObjectGeneratedError.isInstance(error)) {
+        inputTokens += error.usage?.inputTokens ?? 0;
+        outputTokens += error.usage?.outputTokens ?? 0;
+      }
+    }
   }
+  // SDK errors can contain request headers, image bytes and model responses.
+  throw new Error(abortSignal.aborted ? "模型请求超时或已取消" : "模型请求或输出校验失败");
 }

@@ -1,6 +1,7 @@
 import { z } from "zod/v4";
 import { STAGE1_SYSTEM_PROMPT, buildStage1UserPrompt } from "../prompts/stage1.ts";
 import { AuditRequestSchema, Stage1OutputSchema, type AuditRequest, type Stage1Output } from "../types/audit.ts";
+import { computeSumCheck } from "./pricing.ts";
 import { generateValidated, type GenerateObjectImpl, type ResolvedModel } from "./providers.ts";
 
 export function stripNulls(record: unknown): unknown {
@@ -11,21 +12,52 @@ export function stripNulls(record: unknown): unknown {
 function normalizeStage1Raw(raw: unknown, pageCount: number): unknown {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
   const obj = stripNulls(raw) as Record<string, unknown>;
-  const fillPage = (item: unknown) => {
+  const normalizeRow = (item: unknown, kind: "line" | "privacy", seq?: number) => {
     if (!item || typeof item !== "object" || Array.isArray(item)) return item;
     const row = stripNulls(item) as Record<string, unknown>;
-    return pageCount === 1 && row.pageIndex === undefined ? { ...row, pageIndex: 0 } : row;
+    if (pageCount === 1 && row.pageIndex === undefined) row.pageIndex = 0;
+    if (seq !== undefined) row.seq = seq;
+    for (const key of ["ocrConfidence", "boxConfidence"]) {
+      const value = row[key];
+      if (typeof value === "number" && Number.isFinite(value) && value > 1 && value <= 100) row[key] = value / 100;
+    }
+    if (Array.isArray(row.box2d) && row.box2d.length === 4 && row.box2d.every(Number.isFinite)) {
+      const box = row.box2d.map(n => Math.max(0, Math.min(1000, n)));
+      // Each minimum is two positions before its maximum in [yMin, xMin, yMax, xMax].
+      for (const min of [0, 1]) {
+        const max = min + 2;
+        if (box[min] > box[max]) [box[min], box[max]] = [box[max], box[min]];
+        if (box[min] === box[max]) {
+          if (kind === "privacy") return row;
+          box[min] = Math.min(box[min], 999);
+          box[max] = box[min] + 1;
+          if (typeof row.boxConfidence === "number" && row.boxConfidence > 0.4 && row.boxConfidence <= 1) {
+            row.boxConfidence = 0.4;
+          }
+        }
+      }
+      row.box2d = box;
+    }
+    return row;
   };
+  if (Array.isArray(obj.lineItems)) {
+    const total = (obj.detectedMeta as Record<string, unknown> | undefined)?.totalQuotedOnSheet;
+    const remaining = obj.lineItems.filter(row => !(Number.isFinite(row?.quotedPrice) && row.quotedPrice < 0 &&
+      typeof row.rawName === "string" && /(?:代金券|抵用券|优惠券|折扣|减免|分担值)/.test(row.rawName)));
+    // A group subtotal may already include the voucher. Otherwise keep negatives for validation.
+    const netted = remaining.length > 0 && remaining.length < obj.lineItems.length &&
+      typeof total === "number" && Number.isFinite(total) && total >= 0 &&
+      remaining.every(row => Number.isFinite(row?.quotedPrice) && row.quotedPrice >= 0) &&
+      !computeSumCheck(remaining, total, { toleranceCents: 2 }).sumMismatch;
+    obj.lineItems = (netted ? remaining : obj.lineItems).map((row, index) =>
+      normalizeRow(row, "line", netted ? index + 1 : undefined));
+  }
+  if (Array.isArray(obj.privacyBoxes)) obj.privacyBoxes = obj.privacyBoxes.map(row => normalizeRow(row, "privacy"));
   const meta = stripNulls(obj.detectedMeta);
   const detectedMeta = meta && typeof meta === "object" && !Array.isArray(meta) && obj.isValidAutoQuote === true
     ? { ...(meta as Record<string, unknown>), pageCount }
     : meta;
-  return {
-    ...obj,
-    detectedMeta,
-    privacyBoxes: Array.isArray(obj.privacyBoxes) ? obj.privacyBoxes.map(fillPage) : obj.privacyBoxes,
-    lineItems: Array.isArray(obj.lineItems) ? obj.lineItems.map(fillPage) : obj.lineItems,
-  };
+  return { ...obj, detectedMeta };
 }
 
 export function validImageUrl(url: string): boolean {
@@ -57,7 +89,7 @@ export async function runStage1Vision({
     throw new Error("请上传 1 至 3 页有效图片");
   }
   const wireSchema = z.preprocess(raw => normalizeStage1Raw(raw, pages.length), Stage1OutputSchema);
-  const { value: stage1, inputTokens, outputTokens } = await generateValidated(model, wireSchema, {
+  const { value: stage1, inputTokens, outputTokens, retries } = await generateValidated(model, wireSchema, {
     system: STAGE1_SYSTEM_PROMPT,
     messages: [{
       role: "user",
@@ -76,7 +108,7 @@ export async function runStage1Vision({
     throw new Error("识别页码超出上传页数");
   }
   const guardedStage1 = stage1.isValidAutoQuote ? guardLineBoxGeometry(stage1) : stage1;
-  return { stage1: guardedStage1, latencyMs: Date.now() - start, inputTokens, outputTokens, modelId: model.modelId, retries: 0 };
+  return { stage1: guardedStage1, latencyMs: Date.now() - start, inputTokens, outputTokens, modelId: model.modelId, retries };
 }
 
 function median(values: number[]) {

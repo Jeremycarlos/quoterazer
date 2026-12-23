@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SAMPLES } from "../../../data/samples.ts";
+import { SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../../data/samples.ts";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
 import { isSafetyCriticalRawName, AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
 import {
@@ -19,7 +19,8 @@ import { createRateLimiter, defaultAuditRateLimiter } from "../rate-limit.ts";
 import * as review from "../audit-review.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
-  CaptureSheet, computeAuditSummary, elements, GarageSheet, PmTelemetrySheet, QuoteRazorApp, renderProbe, SpatialReceiptCanvas,
+  CaptureSheet, computeAuditSummary, CopilotChatSheet, CopyButton, DraggableAuditDrawer, elements, GarageSheet,
+  PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
 } from "./react-fixture.ts";
 
 const { buildDynamicRebuttals, buildTeleprompterScript, inferVehicleTierFromModel, teleprompterStatus } = review;
@@ -86,6 +87,106 @@ test("garage typing never pins a partial model tier or blocks late detection and
 const page = { id: "p0", pageIndex: 0, dataUrl: "data:image/png;base64,Yg==", width: 100, height: 200,
   sizeBytes: 1, sourceType: "image" as const, userMasked: false };
 
+test("capture shows only photo entry and optional passcode until a page is selected", () => {
+  const props = { open: true, onClose() {}, onSubmitPages() {} };
+  const empty = renderToStaticMarkup(createElement(CaptureSheet, { ...props, passcodeRequired: true }));
+  assert.match(empty, /直接拍照/);
+  assert.match(empty, /相册选图（最多 3 页）/);
+  assert.match(empty, /type="password"/);
+  assert.doesNotMatch(empty, /paper-sheet|保养预估单|<img|<canvas|画笔粗细|报价单缩放|开始 AI 审计|体验示例单|选择体验样单/);
+  const loaded = renderToStaticMarkup(createElement(CaptureSheet, { ...props, initialPages: [page] }));
+  assert.match(loaded, /待审计报价单第 1 页/);
+  assert.match(loaded, /画笔粗细/);
+  assert.match(loaded, /报价单缩放/);
+  assert.match(loaded, /开始 AI 审计/);
+  assert.doesNotMatch(loaded, /paper-sheet|体验示例单|选择体验样单|type="password"/);
+});
+
+test("report vehicle meta opens editing and only the desktop demo controls fallback", t => {
+  let edits = 0;
+  const props = {
+    result: SAMPLES.corolla, theme: "ferrari" as const, onThemeChange() {}, onBack() {},
+    onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {},
+  };
+  const plain = renderToStaticMarkup(createElement(DraggableAuditDrawer, props));
+  assert.match(plain, /<div class="kpi-meta">/);
+  assert.doesNotMatch(plain, /修改车况信息|兜底模式/);
+  assert.match(plain, /有异响\/抖动\/故障灯？/);
+  assert.match(plain, /隐私脱敏/);
+  const drawer = DraggableAuditDrawer({ ...props, fallbackMode: true, onEditVehicle: () => { edits++; } });
+  const report = renderProbe(t, () => elements(drawer.type(drawer.props)));
+  const edit = report.current.find(node => node.type === "button" && node.props["aria-label"]?.endsWith("修改车况信息"));
+  assert.ok(edit);
+  assert.equal(edit.props["aria-label"], "小保养节点 · 20,410 km · 1.5年，修改车况信息");
+  act(() => edit.props.onClick());
+  assert.equal(edits, 1);
+  assert.equal(report.current.find(node => node.type === SpatialReceiptCanvas)?.props.fallbackMode, true);
+});
+
+function clickButton(node: ReactNode, label: string) {
+  const button = elements(node).find(child => child.type === "button" && child.props.children === label);
+  assert.ok(button, label);
+  act(() => button.props.onClick());
+}
+
+function assertReply(node: ReactNode, card: RebuttalCard) {
+  const html = renderToStaticMarkup(node);
+  assert.ok(html.includes("顾问说：" + card.advisorClaim));
+  assert.ok(html.includes(card.userReply));
+  assert.ok(html.includes("依据：" + card.legalOrTechBasis));
+  assert.ok(elements(node).some(child => child.type === CopyButton && child.props.value === card.userReply));
+  assert.doesNotMatch(html, /<input|<textarea/);
+}
+
+test("audit copilot follows the current summary and tone and appends or clears chip replies", t => {
+  let summary = computeAuditSummary(SAMPLES.corolla);
+  const { rebuttalCards } = SAMPLES.corolla.stage2;
+  const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {}, summary, rebuttalCards }));
+  const html = () => renderToStaticMarkup(chat.current);
+  assert.match(html(), /现场沟通副驾/);
+  assert.ok(html().includes(teleprompterStatus(summary)));
+  assert.ok(html().includes(buildTeleprompterScript(summary, "gentle")));
+  assert.doesNotMatch(html(), /<input|<textarea|清空追问|顾问说：|礼貌内行/);
+  clickButton(chat.current, "法规硬刚");
+  assert.ok(html().includes(buildTeleprompterScript(summary, "firmLegal")));
+  summary = computeAuditSummary(SAMPLES.corolla, { symptomActive: true, checked: {}, editedPrices: {} });
+  chat.render();
+  const script = buildTeleprompterScript(summary, "firmLegal");
+  assert.ok(html().includes(script));
+  assert.ok(html().includes(teleprompterStatus(summary)));
+  assert.ok(elements(chat.current).some(child => child.type === CopyButton && child.props.value === script));
+  const cards = buildDynamicRebuttals(summary, rebuttalCards);
+  clickButton(chat.current, cards[0].advisorClaim);
+  const log = elements(chat.current).find(child => child.props.className === "qr-chat-replies")!;
+  let scroll: ScrollToOptions | undefined;
+  log.props.ref.current = { scrollHeight: 600, scrollTo: (options: ScrollToOptions) => { scroll = options; } };
+  t.mock.method(window, "matchMedia", () => ({ matches: false }));
+  clickButton(chat.current, cards[1].advisorClaim);
+  assert.deepEqual(scroll, { top: 600, behavior: "smooth" });
+  assert.equal((html().match(/顾问说：/g) ?? []).length, 2);
+  for (const card of cards) assertReply(chat.current, card);
+  clickButton(chat.current, "清空追问");
+  assert.doesNotMatch(html(), /清空追问|顾问说：/);
+  assert.ok(html().includes(script));
+});
+
+test("pre-visit copilot filters chips by category without losing the conversation", t => {
+  const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
+  const html = () => renderToStaticMarkup(chat.current);
+  assert.match(html(), /4S 防宰反击副驾/);
+  assert.match(html(), /进店前先心里有底/);
+  assert.match(html(), /自定义追问将于下一阶段接入/);
+  assert.doesNotMatch(html(), /<input|<textarea|法规硬刚|顾问说：/);
+  for (const card of STANDALONE_REBUTTALS) assert.ok(html().includes(card.advisorClaim));
+  clickButton(chat.current, "新能源");
+  for (const card of STANDALONE_REBUTTALS) assert.equal(html().includes(card.advisorClaim), card.cat === "ev");
+  const ev = STANDALONE_REBUTTALS.find(card => card.cat === "ev")!;
+  clickButton(chat.current, ev.advisorClaim);
+  assertReply(chat.current, ev);
+  clickButton(chat.current, "配件油液");
+  assertReply(chat.current, ev);
+});
+
 test("restoring overlays re-centers the selected receipt row without another spotlight request", t => {
   Object.assign(globalThis, {
     requestAnimationFrame: (callback: () => void) => callback(), cancelAnimationFrame() {},
@@ -114,6 +215,81 @@ test("restoring overlays re-centers the selected receipt row without another spo
   scrollTop = 0;
   act(() => canvas.current.onClick());
   assert.equal(scrollTop, 110);
+});
+
+test("garage edits rerun only live reports and preserve pages, detection usage and active symptoms", async t => {
+  const usage = { calls: 1, inputTokens: 90, outputTokens: 15, estimatedCostRmb: 0.001 };
+  const audits: AuditRequest[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({ usage });
+    if (url === "/api/audit") audits.push(JSON.parse(String(init.body)));
+    const result = url === "/api/audit/sample" ? SAMPLES.bmw : { ...SAMPLES.corolla, isSampleFallback: false };
+    return new Response("data: " + JSON.stringify({ type: "complete", result }) + "\n\n");
+  });
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const garage = () => renderToStaticMarkup(createElement(GarageSheet, props(GarageSheet)));
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page]); });
+  assert.match(garage(), /确认车况并开始 AI 审单/);
+  await act(async () => { props(GarageSheet).onSave(vehicle); });
+  assert.ok(!app.current.some(node => node.props["aria-label"] === "审单工具"));
+  assert.equal(props(DraggableAuditDrawer).notice, undefined);
+  act(() => props(DraggableAuditDrawer).onEditVehicle());
+  assert.match(garage(), /修改车况并重新审单/);
+  assert.match(garage(), /保存并重新审单/);
+  const updated = { ...vehicle, mileageKm: 55_000 };
+  await act(async () => { props(GarageSheet).onSave(updated); });
+  assert.equal(audits.length, 2);
+  assert.deepEqual(audits[1], { ...audits[0], vehicleContext: updated });
+  assert.deepEqual(props(PmTelemetrySheet).detectionUsage, usage);
+  assert.equal(app.current[0].props.toast.message, "已更新车况，正在重新审单…");
+
+  const drawer = props(DraggableAuditDrawer);
+  const symptoms = { ...drawer.review, symptomActive: true };
+  act(() => drawer.onReviewChange(symptoms, computeAuditSummary(drawer.result, symptoms)));
+  act(() => props(DraggableAuditDrawer).onEditVehicle());
+  const next = { ...updated, mileageKm: 56_000 };
+  await act(async () => { props(GarageSheet).onSave(next); });
+  const locked = { ...next, hasAbnormalSymptom: true };
+  assert.deepEqual(audits[2], { ...audits[0], vehicleContext: locked });
+  assert.equal(props(DraggableAuditDrawer).review.symptomActive, true);
+  act(() => props(DraggableAuditDrawer).onBack());
+  assert.deepEqual(props(GarageSheet).vehicleContext, locked);
+
+  await act(async () => { await app.current[0].props.onSampleChange("bmw"); });
+  act(() => props(DraggableAuditDrawer).onEditVehicle());
+  assert.deepEqual(props(GarageSheet).vehicleContext, SAMPLE_META.bmw.vehicleContext);
+  assert.doesNotMatch(garage(), /重新审单/);
+  act(() => props(GarageSheet).onSave(vehicle));
+  assert.equal(audits.length, 3);
+  assert.equal(app.current[0].props.toast.message, "已保存车况，下次拍单时生效。");
+});
+
+test("only a NO_API_KEY replay carries the sample notice, with mismatch simulation taking priority", async t => {
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({});
+    if (url === "/api/audit") return Response.json({ code: "NO_API_KEY" }, { status: 503 });
+    return new Response("data: " + JSON.stringify({ type: "complete", result: SAMPLES.corolla }) + "\n\n");
+  });
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const notices = () => {
+    const html = renderToStaticMarkup(createElement(DraggableAuditDrawer, props(DraggableAuditDrawer)));
+    return [...html.matchAll(/role="status"[^>]*>([^<]+)</g)].map(match => match[1]);
+  };
+  const fallback = "未配置实时审单模型 · 当前展示示例样单仅供参考";
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page]); });
+  await act(async () => { props(GarageSheet).onSave(vehicle); });
+  assert.deepEqual(notices(), [fallback]);
+  const id = props(DraggableAuditDrawer).auditId;
+  act(() => app.current[0].props.onStageAction("sum-mismatch"));
+  assert.deepEqual(notices(), ["合计偏差演练模式 · 当前金额为模拟演示"]);
+  await act(async () => { await app.current[0].props.onSampleChange("corolla"); });
+  assert.deepEqual(notices(), []);
+  act(() => props(DraggableAuditDrawer).onBack());
+  const home = app.current.find(node => node.props.onOpenRecent)!;
+  act(() => home.props.onOpenRecent(id));
+  assert.deepEqual(notices(), [fallback]);
 });
 
 test("quote telemetry keeps both detections through an audit retry and excludes other captures", async t => {

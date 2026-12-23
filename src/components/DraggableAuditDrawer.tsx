@@ -39,6 +39,7 @@ export interface DraggableAuditDrawerProps {
   vehicleContext?: VehicleContext;
   auditId?: string;
   suspectItemId?: string;
+  notice?: string;
   review?: AuditReviewState;
   onReviewChange?: (review: AuditReviewState, summary: AuditReviewSummary) => void;
   onHeightChange?: (px: number) => void;
@@ -46,7 +47,7 @@ export interface DraggableAuditDrawerProps {
   maskPii?: boolean;
   onMaskPiiChange?: (mask: boolean) => void;
   fallbackMode?: boolean;
-  onFallbackModeChange?: (fallback: boolean) => void;
+  onEditVehicle?: () => void;
   theme: QuoteRazorTheme;
   onThemeChange: (theme: QuoteRazorTheme) => void;
   onBack: () => void;
@@ -220,12 +221,11 @@ export function DraggableAuditDrawer(props: DraggableAuditDrawerProps) {
 
 function AuditReport({
   result, pages, vehicleContext, suspectItemId, review: controlledReview, onReviewChange, onHeightChange, initialDetent = "half",
-  maskPii: controlledMask, onMaskPiiChange, fallbackMode: controlledFallback, onFallbackModeChange,
+  maskPii: controlledMask, onMaskPiiChange, fallbackMode = false, notice, onEditVehicle,
   theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onToast,
 }: DraggableAuditDrawerProps) {
   const [localReview, setReview] = useState<AuditReviewState>(emptyReview);
   const [localMask, setMask] = useState(true);
-  const [localFallback, setFallback] = useState(false);
   const [detent, setDetent] = useState<DrawerDetent>(initialDetent);
   const [height, setHeight] = useState(0);
   const [spotlight, setSpotlight] = useState<{ id: string; origin: "paper" | "card"; request: number } | null>(null);
@@ -242,7 +242,6 @@ function AuditReport({
   const vehicleHasSymptoms = vehicleContext?.hasAbnormalSymptom ?? false;
   const review = vehicleHasSymptoms ? { ...draft, symptomActive: true } : draft;
   const mask = controlledMask ?? localMask;
-  const fallback = controlledFallback ?? localFallback;
   const summary = computeAuditSummary(result, review);
   const lineItems = result.stage1.lineItems;
   const ocrById = new Map(lineItems.map(line => [line.id, line.ocrConfidence]));
@@ -256,6 +255,7 @@ function AuditReport({
   const { model: vehicle, mileageKm, vehicleAgeYears } = reportVehicle(vehicleContext, result.stage1.detectedMeta);
   const stage = stageLabels[result.stage2.maintenanceStage];
   const mileage = mileageText(mileageKm, vehicleAgeYears);
+  const vehicleMeta = mileage ? `${stage} · ${mileage}` : stage;
 
   useLayoutEffect(() => { heightListener.current = onHeightChange; }, [onHeightChange]);
   useLayoutEffect(() => { heightListener.current?.(height); }, [height]);
@@ -393,9 +393,13 @@ function AuditReport({
         </button>
       </div>
     </header>
+    {notice && <div role="status" className="shrink-0 bg-verify-bg px-3 py-1 text-center text-[11px] text-verify">{notice}</div>}
     <div className="rep-kpi" style={{ borderBottom: 0 }}>
       <div>
-        <div className="kpi-meta">{stage}{mileage && ` · ${mileage}`}</div>
+        {onEditVehicle ? <button type="button" className="kpi-meta inline-flex items-center gap-1 hover:text-[var(--ink-1)]"
+          onClick={onEditVehicle} aria-label={`${vehicleMeta}，修改车况信息`}>
+          {vehicleMeta}<Pencil size={11} aria-hidden="true" />
+        </button> : <div className="kpi-meta">{vehicleMeta}</div>}
         <div className="kpi-nums">
           <span className="kpi-net tabular" aria-label={`店内实付 ${formatMoney(summary.storePay)}`}>{formatMoney(summary.storePay)}</span>
           <span className="kpi-orig tabular">原单 {formatMoney(summary.extractedTotal)}</span>
@@ -411,15 +415,11 @@ function AuditReport({
         if (controlledMask === undefined) setMask(event.target.checked);
         onMaskPiiChange?.(event.target.checked);
       }} />隐私脱敏</label>
-      <button type="button" className={`r-pill ${fallback ? "active" : ""}`} aria-pressed={fallback} onClick={() => {
-        if (controlledFallback === undefined) setFallback(!fallback);
-        onFallbackModeChange?.(!fallback);
-      }}>兜底模式</button>
     </div>
     <div ref={splitStage} className="split-stage">
       <SpatialReceiptCanvas drawerHeight={height} pages={pages} stage1={result.stage1} items={summary.items}
         sampleKey={result.sampleKey} spotlightId={spotlight?.id} spotlightRequest={spotlight?.request} onSpotlight={id => changeSpotlight(id, "paper")}
-        maskPii={mask} fallbackMode={fallback} />
+        maskPii={mask} fallbackMode={fallbackMode} />
       <div className="detent-drawer" style={{ height }}>
         <div className="drawer-grip" onPointerDown={gripStart} onPointerMove={gripMove}
           onPointerUp={gripEnd} onPointerCancel={gripEnd} onLostPointerCapture={gripEnd}>
@@ -464,7 +464,7 @@ function AuditReport({
       </div>
       <div className="qr-dock-actions">
         <button type="button" className="icon-pill-btn" aria-label="分享 9:16 脱敏战报" onClick={() => onOpenShare(summary)}><ImageDown size={14} aria-hidden="true" /></button>
-        <button type="button" className="dock-cta" onClick={() => onOpenTeleprompter(summary)}><MessageSquare size={14} aria-hidden="true" />生成现场提词器</button>
+        <button type="button" className="dock-cta" onClick={() => onOpenTeleprompter(summary)}><MessageSquare size={14} aria-hidden="true" />现场沟通副驾</button>
       </div>
     </footer>
   </section>;

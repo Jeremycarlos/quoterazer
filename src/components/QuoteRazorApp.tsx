@@ -1,14 +1,14 @@
 "use client";
 
-import { Camera, ChevronLeft, Settings, Shield } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { CaptureSheet } from "@/components/CaptureSheet";
+import { CopilotChatSheet } from "@/components/CopilotChatSheet";
 import { DraggableAuditDrawer } from "@/components/DraggableAuditDrawer";
 import { HomeDashboard } from "@/components/HomeDashboard";
 import { LaserScanTransition } from "@/components/LaserScanTransition";
 import { PhoneFrameShell } from "@/components/PhoneFrameShell";
 import {
   CycleGuideSheet, GarageSheet, PmTelemetrySheet, PriceLookupSheet, SharePosterSheet,
-  StandaloneRebuttalSheet, TeleprompterSheet,
 } from "@/components/UtilitySheets";
 import { useAuditWorkflow } from "@/hooks/useAuditWorkflow";
 
@@ -84,42 +84,31 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
     </>}
 
     {screen === "report" && activeResult && summary && <>
-      <nav className="flex shrink-0 items-center gap-1.5 bg-surface px-3 py-1" aria-label="审单工具">
-        <span className="doc-stage mr-auto" role="status">
-          {isMismatchDemo ? "合计偏差演练" : workflow.isSampleFallback ? "脱敏样单体验" : "实时审单"}
-        </span>
-        <button type="button" className="icon-pill-btn" onClick={openCapture}>
-          <Camera size={13} aria-hidden="true" />拍单
-        </button>
-        <button type="button" className="icon-pill-btn" onClick={() => setActiveUtility("rebuttal")}>
-          <Shield size={13} aria-hidden="true" />反击库
-        </button>
-        <button type="button" className="icon-pill-btn" onClick={() => setActiveUtility("garage")}>
-          <Settings size={13} aria-hidden="true" />车况
-        </button>
-      </nav>
       <DraggableAuditDrawer auditId={workflow.auditId} result={activeResult} pages={activePages}
         vehicleContext={workflow.reportVehicle} review={workflow.review} onReviewChange={workflow.updateReview}
-        suspectItemId={workflow.suspectItemId} fallbackMode={workflow.fallbackMode} onFallbackModeChange={workflow.setFallbackMode}
+        suspectItemId={workflow.suspectItemId} fallbackMode={workflow.fallbackMode}
+        notice={isMismatchDemo ? "合计偏差演练模式 · 当前金额为模拟演示"
+          : workflow.isSampleFallback ? "未配置实时审单模型 · 当前展示示例样单仅供参考" : undefined}
         theme={theme} onThemeChange={setTheme} onBack={goHome} onToast={showToast}
+        onEditVehicle={() => setActiveUtility("garage")}
         onOpenTelemetry={() => workflow.setTelemetryOpen(true)} onOpenShare={openShare}
-        onOpenTeleprompter={() => workflow.setTeleprompterOpen(true)} />
-      <TeleprompterSheet open={workflow.teleprompterOpen} onClose={() => workflow.setTeleprompterOpen(false)}
-        summary={summary} rebuttalCards={activeResult.stage2.rebuttalCards} />
+        onOpenTeleprompter={() => setActiveUtility("rebuttal")} />
       <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
         result={activeResult} summary={summary} vehicleContext={workflow.reportVehicle} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
         stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage} />
     </>}
 
-    <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} sampleKey={sampleKey} initialPages={pendingPages}
+    <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} initialPages={pendingPages}
       passcodeRequired={showPasscodePrompt} demoPasscode={demoPasscode} onDemoPasscodeChange={setDemoPasscode}
-      onSubmitPages={startLiveAudit} onTrySample={startSampleAudit} />
+      onSubmitPages={startLiveAudit} />
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />
     <PriceLookupSheet open={activeUtility === "price"} onClose={closeUtility} />
     <GarageSheet open={activeUtility === "garage"} onClose={closeUtility}
       pendingAudit={pendingPages.length > 0} detectedVehicle={workflow.detectedVehicle}
-      vehicleContext={vehicleContext} onSave={workflow.saveVehicle} />
-    <StandaloneRebuttalSheet open={activeUtility === "rebuttal"} onClose={closeUtility} />
+      editingLiveReport={workflow.editingLiveReport} vehicleContext={workflow.reportVehicle ?? vehicleContext}
+      onSave={workflow.saveVehicle} />
+    <CopilotChatSheet open={activeUtility === "rebuttal"} onClose={closeUtility}
+      summary={summary ?? undefined} rebuttalCards={activeResult?.stage2.rebuttalCards} />
   </PhoneFrameShell>;
 }

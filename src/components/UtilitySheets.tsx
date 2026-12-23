@@ -2,11 +2,11 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown, Clipboard, Download, X } from "lucide-react";
-import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../data/samples";
+import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES } from "../../data/samples";
 import type { AuditSampleKey, FinalAuditResult, Stage2Output, VehicleTier } from "@/types/audit";
 import {
-  buildDynamicRebuttals, buildTeleprompterScript, cycleGuideParts, formatMoney, inferVehicleTierFromModel, reportVehicle,
-  teleprompterStatus, type DetectedVehicle, type DetectionUsage, type RebuttalCard as Rebuttal, type TeleprompterSummary, type TeleprompterTone,
+  cycleGuideParts, formatMoney, inferVehicleTierFromModel, reportVehicle,
+  type DetectedVehicle, type DetectionUsage,
 } from "@/lib/audit-review";
 import { netSavingsText, VerdictBadge, type AuditReviewSummary } from "./DraggableAuditDrawer";
 import { mileageText, previewMaintenanceStage, stageLabels, tierLabels, type VehicleContext } from "./HomeDashboard";
@@ -69,7 +69,7 @@ export function Segments<T extends string>({ options, value, onChange, label }: 
   </div>;
 }
 
-function CopyButton({ value, label = "复制", primary = false }: { value: string; label?: string; primary?: boolean }) {
+export function CopyButton({ value, label = "复制", primary = false }: { value: string; label?: string; primary?: boolean }) {
   const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (feedback === "idle") return;
@@ -88,54 +88,6 @@ function CopyButton({ value, label = "复制", primary = false }: { value: strin
       feedback === "failed" ? <X size={14} aria-hidden="true" /> : <Clipboard size={14} aria-hidden="true" />)}
     <span aria-live="polite">{feedback === "copied" ? "已复制" : feedback === "failed" ? "复制失败，请长按文字复制" : label}</span>
   </button>;
-}
-
-function RebuttalCard({ card, first, copy }: { card: Rebuttal; first: boolean; copy?: boolean }) {
-  return <details className="reb-card" open={first || undefined}>
-    <summary><span>{card.advisorClaim}</span><ChevronDown size={13} className="shrink-0" aria-hidden="true" /></summary>
-    <div className="reb-body">
-      <p className="mb-1 font-medium text-[var(--ink-1)]">{card.userReply}</p>
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-[11px] text-[var(--ink-3)]">依据：{card.legalOrTechBasis}</p>
-        {copy && <CopyButton value={card.userReply} />}
-      </div>
-    </div>
-  </details>;
-}
-
-const tones = [["gentle", "温和体面"], ["insider", "礼貌内行"], ["firmLegal", "法规硬刚"]] as const;
-
-export function TeleprompterSheet({ summary, rebuttalCards, ...sheet }: SheetProps & {
-  summary: TeleprompterSummary; rebuttalCards: readonly Rebuttal[];
-}) {
-  const [tone, setTone] = useState<TeleprompterTone>("gentle");
-  if (!sheet.open) return null;
-  const text = buildTeleprompterScript(summary, tone);
-  const cards = buildDynamicRebuttals(summary, rebuttalCards);
-  return <SheetFrame {...sheet} title="现场沟通提词器">
-    <Segments options={tones} value={tone} onChange={setTone} label="话术语气" />
-    <p role="status" className="tabular mb-2 w-fit rounded-full bg-[var(--verify-bg)] px-2.5 py-1 text-[11.5px] font-semibold text-[var(--verify)]">
-      {teleprompterStatus(summary)}
-    </p>
-    <div className="script-tele">{text}</div>
-    <CopyButton primary value={text} label={summary.symptomActive ? "复制索证话术" : "复制现场话术"} />
-    {cards.length > 0 && <h3 className="mt-3.5 text-[11.5px] font-semibold text-[var(--ink-3)]">顾问常见恐吓 1 句话反击</h3>}
-    {cards.map((card, i) => <RebuttalCard key={card.advisorClaim} card={card} first={i === 0} copy />)}
-  </SheetFrame>;
-}
-
-const categories = [["all", "全部"], ["warranty", "脱保恐吓"], ["clean", "清洗套路"], ["parts", "配件/油液"], ["ev", "新能源"]] as const;
-
-export function StandaloneRebuttalSheet(sheet: SheetProps) {
-  const [category, setCategory] = useState<typeof categories[number][0]>("all");
-  const cards = STANDALONE_REBUTTALS.filter(card => category === "all" || card.cat === category);
-  return <SheetFrame {...sheet} title="4S 常见恐吓反击与法规库">
-    <div className="qr-filter" aria-label="反击库分类">
-      {categories.map(([key, label]) => <button type="button" key={key} aria-pressed={category === key}
-        className="icon-pill-btn" onClick={() => setCategory(key)}>{label}</button>)}
-    </div>
-    {cards.map((card, i) => <RebuttalCard key={`${category}-${card.advisorClaim}`} card={card} first={i === 0} copy />)}
-  </SheetFrame>;
 }
 
 const cycleTiers = [["mainstream", "普通合资"], ["luxury", "豪华 BBA"], ["ev", "新能源纯电"]] as const;
@@ -196,6 +148,7 @@ export function PriceLookupSheet(sheet: SheetProps) {
 export interface GarageSheetProps extends SheetProps {
   vehicleContext: VehicleContext;
   pendingAudit?: boolean;
+  editingLiveReport?: boolean;
   detectedVehicle?: DetectedVehicle;
   onSave: (vehicleContext: VehicleContext, sampleKey?: AuditSampleKey) => void;
 }
@@ -209,7 +162,7 @@ function detectionStatus(vehicle?: DetectedVehicle) {
   return details ? `已自动识别：${details}（缺失项请确认或补填）` : "未能自动识别车况，请手动填写并确认。";
 }
 
-function GarageForm({ vehicleContext, onSave, pendingAudit, detectedVehicle }: GarageSheetProps) {
+function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, detectedVehicle }: GarageSheetProps) {
   // Undefined means untouched. Even a deliberately cleared field wins over a late prediction.
   const [editedName, setName] = useState<string>();
   const [editedMileage, setMileage] = useState<string>();
@@ -251,7 +204,9 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, detectedVehicle }: G
       </span>
     </label>
     <span className="doc-stage self-start" role="status">当前节点 · {mileage !== "" && age !== "" && Number(mileage) >= 0 && Number(age) >= 0 ? stage : "待补全车况"}</span>
-    <button type="submit" className="ms-primary-btn !mt-1">{pendingAudit ? "确认车况并开始 AI 审单" : "保存车况"}</button>
+    <button type="submit" className="ms-primary-btn !mt-1">
+      {pendingAudit ? "确认车况并开始 AI 审单" : editingLiveReport ? "保存并重新审单" : "保存车况"}
+    </button>
     {pendingAudit && <p className="text-[11px] text-[var(--ink-3)]">选择下方预设车况，将直接开始审查已上传的报价单。</p>}
     {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
       const sample = SAMPLE_META[key];
@@ -266,7 +221,7 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, detectedVehicle }: G
 export function GarageSheet(props: GarageSheetProps) {
   return <SheetFrame {...props} dismissOnBackdrop={!props.pendingAudit}
     closeLabel={props.pendingAudit ? "返回改图" : "关闭"}
-    title={props.pendingAudit ? "确认车辆信息后开始审单" : "切换真实车型样单 / 车况"}>
+    title={props.pendingAudit ? "确认车辆信息后开始审单" : props.editingLiveReport ? "修改车况并重新审单" : "切换真实车型样单 / 车况"}>
     {props.open && <GarageForm {...props} />}
   </SheetFrame>;
 }

@@ -37,6 +37,7 @@ interface Quote extends Upload {
   id: string;
   vehicle: VehicleContext;
   result: FinalAuditResult;
+  noApiKeyFallback: boolean;
   review: AuditReviewState;
 }
 
@@ -115,7 +116,6 @@ export function useAuditWorkflow() {
   const [fallbackMode, setFallbackMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [activeUtility, setActiveUtility] = useState<HomeUtility | null>(null);
-  const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
@@ -160,6 +160,7 @@ export function useAuditWorkflow() {
 
   const quote = history.find(entry => entry.id === auditId);
   const screen: QuoteRazorScreen = scan ? "scan" : quote ? "report" : "home";
+  const editingLiveReport = screen === "report" && Boolean(quote && !quote.result.isSampleFallback && quote.pages.length > 0);
   const activeResult = mismatch?.result ?? quote?.result ?? null;
   const review = mismatch?.review ?? quote?.review;
   const summary = useMemo(() => activeResult && review ? computeAuditSummary(activeResult, review) : null, [activeResult, review]);
@@ -170,12 +171,17 @@ export function useAuditWorkflow() {
   }
 
   function saveVehicle(context: VehicleContext, key = sampleByTier[context.vehicleTier]) {
-    setVehicleContext(context);
+    const nextContext = editingLiveReport && quote?.review.symptomActive
+      ? { ...context, hasAbnormalSymptom: true } : context;
+    setVehicleContext(nextContext);
     setVehicleConfirmed(true);
     setSampleKey(key);
     setActiveUtility(null);
     if (pendingPages.length) {
       void runAudit({ pages: pendingPages, detectionUsage: pendingUsage }, context);
+    } else if (editingLiveReport && quote) {
+      void runAudit({ pages: quote.pages, detectionUsage: quote.detectionUsage }, nextContext);
+      showToast("已更新车况，正在重新审单…");
     } else if (screen === "report") {
       showToast("已保存车况，下次拍单时生效。");
     }
@@ -201,7 +207,6 @@ export function useAuditWorkflow() {
   function closeSheets() {
     closeCapture();
     setActiveUtility(null);
-    setTeleprompterOpen(false);
     setShareOpen(false);
     setTelemetryOpen(false);
   }
@@ -245,6 +250,7 @@ export function useAuditWorkflow() {
     request.current = controller;
     const { signal } = controller;
     let pages = "pages" in source ? source.pages : [];
+    let noApiKeyFallback = false;
     const detectionUsage = "pages" in source ? source.detectionUsage : undefined;
     const fast = "key" in source && !source.withScan;
     if ("pages" in source) setScan({ pages, step: 1, fast });
@@ -284,6 +290,7 @@ export function useAuditWorkflow() {
         if (signal.aborted) return;
         // replay() drops the uploaded pages, so a failed sample can never trigger another fallback.
         if (pages.length > 0 && response.status === 503 && error?.code === "NO_API_KEY") {
+          noApiKeyFallback = true;
           showToast("未配置实时 API Key，正在回放同档车型的脱敏样单。");
           response = await replay(sampleByTier[vehicle.vehicleTier]);
           continue;
@@ -316,7 +323,7 @@ export function useAuditWorkflow() {
               if (signal.aborted) return;
             }
             const entry: Quote = {
-              id, pages, detectionUsage, vehicle, result: event.result,
+              id, pages, detectionUsage, vehicle, result: event.result, noApiKeyFallback,
               review: { checked: {}, editedPrices: {}, symptomActive: vehicle.hasAbnormalSymptom },
             };
             const record = { ...entry, recent: recentQuote(entry) };
@@ -369,11 +376,10 @@ export function useAuditWorkflow() {
     shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, scanPasscodeError: Boolean(scan?.passcodeError), fast: scan?.fast,
     demoPasscode, setDemoPasscode,
     activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle, detectionUsage: quote?.detectionUsage,
-    isSampleFallback: activeResult?.isSampleFallback ?? false,
-    fallbackMode, setFallbackMode, suspectItemId: mismatch?.suspectItemId,
+    editingLiveReport, isSampleFallback: quote?.noApiKeyFallback ?? false, fallbackMode, suspectItemId: mismatch?.suspectItemId,
     review, updateReview, summary, recentQuotes, openRecent,
     captureOpen, openCapture, closeCapture, pendingPages, detectedVehicle, activeUtility, setActiveUtility, closeUtility,
-    teleprompterOpen, setTeleprompterOpen, shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
+    shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,
   };
 }

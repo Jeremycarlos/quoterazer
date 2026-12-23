@@ -11,7 +11,7 @@ import {
 } from "../../types/audit.ts";
 import { STAGE1_SYSTEM_PROMPT } from "../../prompts/stage1.ts";
 import { DetectedVehicleSchema } from "../audit-review.ts";
-import { hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model, type ResolvedModel } from "../providers.ts";
+import { generateValidated, hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model, type ResolvedModel } from "../providers.ts";
 import { scrubText, searchMaintenancePrice } from "../search-tool.ts";
 import { runStage1Vision } from "../stage1-vision.ts";
 import { createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, type AuditDeps } from "../stage2-audit.ts";
@@ -214,6 +214,110 @@ test("non-quote returns a validated trace and never resolves Stage 2 or searches
   assert.ok(rejection.type === "short_circuit" && /报价单/.test(rejection.reason));
   assert.equal(AgentTraceSchema.parse(Reflect.get(rejection, "trace")).events.at(-1)?.status, "triggered");
   assert.equal(calls, 0);
+});
+
+test("Stage 1 and Stage 2 share one validation retry and report all usage within their original deadlines", async () => {
+  for (const malformed of ["vision", "audit", "both"]) {
+    const deps = mocks();
+    const visionSignals: AbortSignal[] = [], auditSignals: AbortSignal[] = [];
+    deps.stage1GenerateObjectImpl = async ({ abortSignal, maxRetries }) => {
+      assert.equal(maxRetries, 0);
+      visionSignals.push(abortSignal);
+      const invalid = malformed !== "audit" && visionSignals.length === 1;
+      return { object: invalid ? '{"lineItems":' : SAMPLES.corolla.stage1, usage: { inputTokens: 120 } };
+    };
+    deps.stage2GenerateObjectImpl = async ({ abortSignal, maxRetries }) => {
+      assert.equal(maxRetries, 0);
+      auditSignals.push(abortSignal);
+      const invalid = malformed !== "vision" && auditSignals.length === 1;
+      return { object: invalid ? { auditedItems: null } : SAMPLES.corolla.stage2, usage: { outputTokens: 50 } };
+    };
+    const response = await handleAuditRequest(request(), deps);
+    if (malformed === "both") {
+      assert.equal((await events(response)).at(-1)?.type, "error");
+    } else {
+      const { stage2 } = await completed(response);
+      assert.equal(stage2.trace.retries, 1);
+      assert.equal(stage2.telemetry.inputTokens, malformed === "vision" ? 240 : 120);
+      assert.equal(stage2.telemetry.outputTokens, malformed === "vision" ? 50 : 100);
+    }
+    assert.equal(visionSignals.length, malformed === "audit" ? 1 : 2);
+    assert.equal(auditSignals.length, malformed === "audit" ? 2 : 1);
+    const retried = malformed === "audit" ? auditSignals : visionSignals;
+    assert.equal(retried[0], retried[1]);
+  }
+});
+
+test("installed SDK retries malformed JSON and includes the failed generation in detection usage", async t => {
+  isolatedEnv({ DASHSCOPE_API_KEY: "placeholder" });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    id: "test", created: 1, model: "test",
+    choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant",
+      content: ++calls === 1 ? "{" : '{"mileageKm":1234}' } }],
+    usage: { prompt_tokens: 32, completion_tokens: 16, total_tokens: 48 },
+  }));
+  const response = await handleDetectVehicleRequest(request(), { engineDeps: { rateLimit: createRateLimiter() } });
+  const result = await response.json();
+  assert.equal(calls, 2);
+  assert.equal(result.mileageKm, 1234);
+  assert.equal(result.usage.calls, 2);
+  assert.equal(result.usage.inputTokens, 64);
+  assert.equal(result.usage.outputTokens, 32);
+});
+
+test("filtered responses, explicit refusals and empty length stops cost only one SDK call", async t => {
+  isolatedEnv({ DASHSCOPE_API_KEY: "placeholder" });
+  for (const [finish_reason, content, refusal] of [
+    ["content_filter", null, null], ["content_filter", "{", null], ["stop", null, "Request refused"], ["length", null, null],
+  ]) {
+    const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+      id: "test", created: 1, model: "test",
+      choices: [{ index: 0, finish_reason, message: { role: "assistant", content, refusal } }],
+    }));
+    const response = await handleDetectVehicleRequest(request(), { engineDeps: { rateLimit: createRateLimiter() } });
+    assert.equal(response.status, 502);
+    assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.restore();
+  }
+});
+
+test("validation retries stop after two attempts and require at least eight seconds remaining", async t => {
+  t.mock.timers.enable({ apis: ["Date"] });
+  for (const elapsed of [2_000, 2_001]) {
+    let calls = 0;
+    await assert.rejects(generateValidated(mockModel, DetectedVehicleSchema, { prompt: "test" }, async () => {
+      calls++;
+      t.mock.timers.tick(elapsed);
+      return { object: { mileageKm: -1 } };
+    }, 10_000), /校验失败/);
+    assert.equal(calls, elapsed === 2_000 ? 2 : 1);
+  }
+});
+
+test("aborts, refusals and provider failures wrapped as parse failures never retry", async () => {
+  const httpErrors = [400, 401, 403, 404, 429].map(statusCode => ({ statusCode }));
+  for (const cause of [...httpErrors, { finishReason: "content_filter" }, { finishReason: "refusal" }]) {
+    let calls = 0;
+    await assert.rejects(generateValidated(mockModel, DetectedVehicleSchema, { prompt: "test" }, async () => {
+      calls++;
+      throw new SyntaxError("invalid JSON", { cause });
+    }), /校验失败/);
+    assert.equal(calls, 1);
+  }
+  const controller = new AbortController();
+  let calls = 0;
+  const run = () => generateValidated(mockModel, DetectedVehicleSchema, { prompt: "test" }, async () => {
+    calls++;
+    if (calls === 1) throw new Error("connection refused");
+    controller.abort();
+    throw new SyntaxError("invalid JSON");
+  }, 30_000, controller.signal);
+  await assert.rejects(run(), /校验失败/);
+  assert.equal(calls, 1);
+  await assert.rejects(run(), /已取消/);
+  await assert.rejects(run(), /已取消/);
+  assert.equal(calls, 2);
 });
 
 test("vision timeout aborts the provider without retrying or accepting late results", async () => {
@@ -1001,6 +1105,83 @@ test("Stage 2 rejects null price bounds and normalizes reversed bounds before ma
   missingPrices.auditedItems[0].fairPriceMax = null;
   const stream = await events(await handleAuditRequest(request(), mocks(stage1, missingPrices)));
   assert.equal(stream.at(-1)?.type, "error");
+});
+
+async function expectStage1Rejection(raw: unknown) {
+  let calls = 0;
+  await assert.rejects(runStage1Vision({
+    ...body, model: mockModel, generateObjectImpl: async () => {
+      calls++;
+      return { object: raw };
+    },
+  }), /校验失败/);
+  assert.equal(calls, 2);
+}
+
+test("Stage 1 rejects privacy boxes with zero height or width after clamping on both attempts", async () => {
+  for (const box2d of [[-50, 1020, -50, 7], [20, 60, 80, 60], [20, 1010, 80, 1000]]) {
+    await expectStage1Rejection({ ...SAMPLES.corolla.stage1, privacyBoxes: [{ type: "plate", box2d }] });
+  }
+});
+
+test("Stage 1 converts percentage confidences without promoting low OCR or masking invalid scores", async () => {
+  const quote = structuredClone(SAMPLES.corolla.stage1);
+  const row = quote.lineItems[0];
+  row.ocrConfidence = 20;
+  row.boxConfidence = 85;
+  const { stage1, retries } = await runStage1Vision({
+    ...body, model: mockModel, generateObjectImpl: async () => ({ object: quote }),
+  });
+  assert.equal(retries, 0);
+  assert.equal(stage1.lineItems[0].ocrConfidence, 0.2);
+  assert.equal(stage1.lineItems[0].boxConfidence, 0.85);
+  for (const key of ["ocrConfidence", "boxConfidence"] as const) {
+    for (const value of [-0.1, 101]) {
+      await expectStage1Rejection({ ...quote, lineItems: [{ ...row, [key]: value, box2d: [0, 1, 0, 3] }] });
+    }
+  }
+});
+
+test("Stage 1 rejects unnetted discounts, unverified vouchers and other negative charges", async () => {
+  const [first, second] = SAMPLES.corolla.stage1.lineItems;
+  for (const [rawName, price, totalQuotedOnSheet] of [
+    ["折扣", 100, 90], ["代金券", 100, undefined], ["优惠券", 100, 100.021], ["机油", 100, 100], ["代金券", 0, -0.01],
+  ] as const) {
+    await expectStage1Rejection({
+      ...SAMPLES.corolla.stage1, detectedMeta: { totalQuotedOnSheet },
+      lineItems: [{ ...first, quotedPrice: price }, { ...second, rawName, quotedPrice: -10 }],
+    });
+  }
+  await expectStage1Rejection({
+    ...SAMPLES.corolla.stage1, detectedMeta: { totalQuotedOnSheet: 0 },
+    lineItems: [{ ...first, rawName: "代金券", quotedPrice: -10 }],
+  });
+});
+
+test("Stage 1 strips a netted BMW voucher, renumbers rows and only repairs collapsed line boxes", async () => {
+  const [first, second] = SAMPLES.bmw.stage1.lineItems;
+  const raw = {
+    isValidAutoQuote: true, detectedMeta: { vehicleModelHint: "BMW X3", totalQuotedOnSheet: 320 },
+    privacyBoxes: [{ type: "plate", box2d: [50, 1020, -50, 7] }],
+    lineItems: [
+      { ...first, pageIndex: 0, quotedPrice: 0, box2d: [220, 1300, 150, -30] },
+      { seq: 2, rawName: "代金券分担值", quotedPrice: -1701.92 },
+      { ...second, pageIndex: 0, seq: 3, quotedPrice: 320, box2d: [1120, -5, 1000, 0], boxConfidence: 99 },
+    ],
+  };
+  for (const total of [320, 320.02]) {
+    raw.detectedMeta.totalQuotedOnSheet = total;
+    const { stage1, retries } = await runStage1Vision({
+      ...body, model: mockModel, generateObjectImpl: async () => ({ object: raw }),
+    });
+    assert.equal(retries, 0);
+    assert.deepEqual(stage1.lineItems, [
+      { ...first, pageIndex: 0, seq: 1, quotedPrice: 0, box2d: [150, 0, 220, 1000] },
+      { ...second, pageIndex: 0, seq: 2, quotedPrice: 320, box2d: [999, 0, 1000, 1], boxConfidence: 0.4 },
+    ]);
+    assert.deepEqual(stage1.privacyBoxes, [{ type: "plate", pageIndex: 0, box2d: [0, 7, 50, 1000] }]);
+  }
+  assert.equal(raw.lineItems.length, 3);
 });
 
 test("Stage 1 downgrades boxConfidence when distinct rows severely overlap on the same page", async () => {
