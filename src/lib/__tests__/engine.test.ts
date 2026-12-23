@@ -18,6 +18,9 @@ import { computeDeterministicConfidence } from "../confidence.ts";
 import { computeSavingsSummary, computeSumCheck, estimateCostRmb } from "../pricing.ts";
 import { createRateLimiter, defaultAuditRateLimiter } from "../rate-limit.ts";
 import * as review from "../audit-review.ts";
+import {
+  detectPrivacyFromOcrTokens, extractVehicleFromOcrTokens, parseAliyunOcrResponse, signAliyunAcs3Request, unionTokenBoxes,
+} from "../ocr-provider.ts";
 import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
@@ -1567,4 +1570,200 @@ test("real 4S carbon and fuel cleaning keywords match targeted services without 
   assert.equal(matchBenchmarkItem("干冰+机舱清洗 4缸（Q3活动/集采）", "luxury_bba", "package").standardId, "engine_carbon_clean");
   assert.equal(matchBenchmarkItem("燃油系统养护（集采）(YH2)：1600元", "luxury_bba", "package").standardId, "engine_carbon_clean");
   assert.equal(matchBenchmarkItem("干冰清洗底盘防锈套餐", "mainstream_ice", "package").matched, false);
+});
+
+test("ACS3 signs binary bytes and the sorted RFC 3986 query with a fixed timestamp and nonce", () => {
+  const { headers, canonicalQuery } = signAliyunAcs3Request({
+    host: "ocr-api.cn-hangzhou.aliyuncs.com", accessKeyId: "test-id", accessKeySecret: "test-secret",
+    body: Buffer.from([255, 0, 128, 10]), query: { Z: "!'()*~", A: "车 +/" },
+    date: new Date("2026-01-02T03:04:05.654Z"), nonce: "test-nonce",
+  });
+  assert.equal(canonicalQuery, "A=%E8%BD%A6%20%2B%2F&Z=%21%27%28%29%2A~");
+  assert.equal(headers["x-acs-date"], "2026-01-02T03:04:05Z");
+  assert.equal(headers["x-acs-content-sha256"], "2f2e272d087efb57e3a8964f71e382d401c15c42b7a3daf3655a0861ef1754f9");
+  assert.equal(headers.Authorization, "ACS3-HMAC-SHA256 Credential=test-id," +
+    "SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version," +
+    "Signature=1a9aa0dd303fd6341048bc306f095cebb2f186dda0575e2ddf5e1cce011b5441");
+});
+
+test("Aliyun OCR orders skewed polygon rows, clips bounds and ignores blank words", () => {
+  const data = { orgWidth: 2000, orgHeight: 1000, prism_wordsInfo: [
+    { word: "末尾", x: 2000, y: 999, width: 1, height: 7, prob: -1 },
+    { word: "右", x: 0, y: 0, width: 1, height: 1, prob: 93,
+      pos: [{ x: 810, y: 100 }, { x: 999, y: 98 }, { x: 1000, y: 121 }, { x: 800, y: 119 }] },
+    { word: " 左 ", x: -4, y: 103, width: 204, height: 20, prob: 102 },
+    { word: "  " }, { word: "第二行", x: 40, y: 130, width: 80, height: 25 },
+  ] };
+  const page = parseAliyunOcrResponse({ RequestId: "req", Data: JSON.stringify(data) }, 0);
+  assert.deepEqual(page.tokens, [
+    { id: "p0_0", pageIndex: 0, text: "左", box2d: [103, 0, 123, 100], confidence: 1 },
+    { id: "p0_1", pageIndex: 0, text: "右", box2d: [98, 400, 121, 500], confidence: 0.93 },
+    { id: "p0_2", pageIndex: 0, text: "第二行", box2d: [130, 20, 155, 60], confidence: 0.85 },
+    { id: "p0_3", pageIndex: 0, text: "末尾", box2d: [999, 999, 1000, 1000], confidence: 0 },
+  ]);
+  assert.equal(parseAliyunOcrResponse({ Data: data }, 1).tokens[0].id, "p1_0");
+  assert.throws(() => parseAliyunOcrResponse({ Data: { prism_wordsInfo: [] } }, 0));
+});
+
+function receiptRows(rows: string[][], pageIndex = 0) {
+  return parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo:
+    rows.flatMap((row, i) => row.map((word, j) => ({
+      word, x: 200 * j, y: 30 * i, width: 160, height: 20, prob: j ? 80 : 100,
+    }))),
+  } }, pageIndex).tokens;
+}
+
+test("OCR masks only the personal tokens in BMW and Red Flag headers, padding each box on its own page", () => {
+  const tokens = [
+    ...receiptRows([
+      ["辛战锋 先生", "135****6855", "京AJD172", "LBV31DU05RSF46855"],
+      ["服务顾问", "徐建豪", "我的移动电话:18612572015"], ["客户名称", "一般客户"], ["客户名称: 公司"],
+    ]),
+    ...receiptRows([
+      ["客户名称: 苏强强", "苏ECE0882", "LFPHC7CD5S2C19998", "17796253997"],
+      ["沪A·69K2E", "010-88886666", "服务顾问: 徐建豪"], ["车主"], ["车门喷漆"],
+    ], 1),
+  ];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.deepEqual(privacyBoxes.map(b => b.type), [
+    "name", "phone", "plate", "vin", "name", "phone", "name", "plate", "vin", "phone", "plate", "phone", "name",
+  ]);
+  assert.deepEqual(privacyBoxes[0], { type: "name", pageIndex: 0, box2d: [0, 0, 24, 164] });
+  assert.deepEqual(privacyBoxes[4], { type: "name", pageIndex: 0, box2d: [26, 196, 54, 364] });
+  assert.deepEqual(privacyBoxes[8], { type: "vin", pageIndex: 1, box2d: [0, 396, 24, 564] });
+  const text = scrubbedTokens.map(t => t.text).join(" ");
+  assert.doesNotMatch(text, /辛战锋|135|京A|LBV|徐建豪|186|苏强强|苏E|LFP|177|沪A|8888/);
+  assert.match(text, /一般客户/);
+  assert.match(text, /车门喷漆/);
+  assert.equal(scrubbedTokens[0].text, "[已脱敏]");
+  assert.equal(tokens[0].text, "辛战锋 先生");
+});
+
+test("same-row labels mask short or damaged identifiers, split salutations and masked mobiles", () => {
+  const tokens = receiptRows([
+    ["车牌号码：", "A12345", "底盘号", "LBV31DU05"], ["传真", "86781234", "经办人", "吴敏"],
+    ["主修人:张三", "赵丽", "女士", "139***1234"], ["联系人", "公司"],
+  ]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.deepEqual(privacyBoxes.map(b => b.type), ["plate", "vin", "phone", "name", "name", "name", "phone"]);
+  assert.doesNotMatch(JSON.stringify(scrubbedTokens), /12345|LBV|8678|吴敏|张三|赵丽|139/);
+});
+
+test("4S six-row and three-row groups use only unique, same-page token boxes and confidence", () => {
+  const tokens = receiptRows(Array.from({ length: 9 }, (_, i) => [String(i), "项目", "金额"]));
+  const map = new Map([...tokens, ...receiptRows([["跨页"]], 1)].map(t => [t.id, t]));
+  const first = unionTokenBoxes(["p0_0", "p0_0", "p0_17", "missing"], map, 0);
+  assert.deepEqual(first, { box2d: [0, 0, 172, 562], ocrConfidence: 0.9 });
+  assert.deepEqual(unionTokenBoxes(["p1_0", "p0_18", "p0_26"], map, 0),
+    { box2d: [178, 0, 262, 562], ocrConfidence: 0.9 });
+  assert.equal(unionTokenBoxes(["missing", "p1_0"], map, 0), null);
+});
+
+test("vehicle detection reads adjacent model, mileage and rounded age without leaking owner information", () => {
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["车型描述", "BMW X3 xDrive30i", "辛战锋 先生"], ["40,641 km"],
+    ["保修起始日", "2023/12/02", "进厂时间: 2025-10-11 09:20"],
+  ])), { vehicleModelHint: "BMW X3 xDrive30i", mileageKm: 40641, vehicleAgeYears: 2, vehicleTier: "luxury_bba" });
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([["品牌车型：红旗 EQM5", "车身颜色", "白色"]])),
+    { vehicleModelHint: "红旗 EQM5", vehicleTier: "new_energy_ev" });
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([["车型", "张先生"]])), {});
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["车型:辛战锋 先生"], ["进厂里程 20410"], ["购车日期:2020年1月1日", "出单日期:2023年2月1日"],
+  ])), { mileageKm: 20410, vehicleAgeYears: 3 });
+});
+
+test("OCR covers split identifiers, inline short fields and the name in an adjacent contact token", () => {
+  const tokens = receiptRows([
+    ["车架号", "LBV31DU05", "RSF46855"], ["京A", "JD172"], ["135", "****", "6855"],
+    ["服务顾问", "徐建豪 18612572015"], ["传真:86781234", "车牌号: A12345", "车架号: 7HC34812"],
+    ["机油", "480", "2", "960"],
+  ]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.doesNotMatch(scrubbedTokens.map(t => t.text).join(" "), /LBV31|RSF|京A|JD172|135|6855|徐建豪|186125|8678|A123|7HC/);
+  assert.deepEqual(privacyBoxes.slice(0, 4).map(b => b.type), ["vin", "vin", "plate", "plate"]);
+  assert.deepEqual(scrubbedTokens.slice(-4).map(t => t.text), ["机油", "480", "2", "960"]);
+});
+
+test("OCR separates every contact label from the model and boxes only the adjacent name", () => {
+  for (const label of ["客户姓名", "客户名称", "客户", "车主姓名", "车主", "送修人", "驾驶员", "驾驶人",
+    "联系人", "联络人", "经办人", "服务顾问", "主修人", "姓名", "owner", "OWNER："]) {
+    const tokens = receiptRows([["车型", "丰田", label, "张三"]]);
+    const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(tokens);
+    assert.deepEqual(scrubbedTokens.map(t => t.text), ["车型", "丰田", label, "[已脱敏]"], label);
+    assert.deepEqual(privacyBoxes, [{ type: "name", pageIndex: 0, box2d: [0, 596, 24, 764] }], label);
+    assert.equal(extractVehicleFromOcrTokens(tokens).vehicleModelHint, "丰田", label);
+  }
+  const { scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([["owner", "Alice Chen"], ["送修人", "李 四"]]));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), ["owner", "[已脱敏]", "送修人", "[已脱敏]"]);
+});
+
+test("OCR covers every fragment of inline-labeled split phones, VINs and plates", () => {
+  for (const [type, words] of [
+    ["phone", ["电话:13", "8001", "38000"]], ["phone", ["手机138", "00138000"]],
+    ["phone", ["手机号：13", "-", "8001", "38000"]],
+    ["phone", ["移动电话：138", "00138000"]], ["phone", ["联系电话 # 13", "800138000"]],
+    ["phone", ["传真=138", "00138000"]], ["vin", ["VIN: L", "SVAB4187C2181234"]],
+    ["vin", ["底盘号-LSV", "AB4187C2181234"]], ["vin", ["车架号:LSV", "AB4187C2181234"]],
+    ["plate", ["车牌:京A", "JD172"]], ["plate", ["车牌号：京", "AJD172"]], ["plate", ["牌号京A", "JD172"]],
+    ["plate", ["车牌号:京A", "D1234", "5"]],
+  ] as const) {
+    const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows([[...words, "机油"]], 1));
+    assert.deepEqual(scrubbedTokens.map(t => t.text), [...words.map(() => "[已脱敏]"), "机油"], words[0]);
+    assert.deepEqual(privacyBoxes, words.map((_, i) => ({
+      type, pageIndex: 1, box2d: [0, Math.max(0, 200 * i - 4), 24, 200 * i + 164],
+    })), words[0]);
+  }
+});
+
+test("OCR keeps inline and adjacent owner complaints, safety parts and symptoms intact", () => {
+  const symptoms = ["轮胎鼓包", "制动渗油", "异响", "抖动", "故障码", "刹车异响", "发动机", "车门喷漆",
+    "安全气囊", "爆胎", "卡钳", "失火", "漏油", "火花塞", "变速箱", "ABS报警", "安全气囊故障", "横拉杆断裂"];
+  const rows = [["车主反映：异响/抖动/故障码/刹车异响"],
+    ...symptoms.map(term => ["车主：" + term, "车主：", term])];
+  const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows(rows));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), rows.flat());
+  assert.deepEqual(privacyBoxes, []);
+});
+
+test("OCR removes names joined to owner complaints while preserving the complaint", () => {
+  const mixed = detectPrivacyFromOcrTokens(receiptRows([
+    ["车主：张三刹车异响"], ["车主", "李四 轮胎鼓包"], ["车主：张三异响"], ["客户", "张三轮胎鼓包"], ["车主：张三卡钳"],
+  ]));
+  assert.deepEqual(mixed.scrubbedTokens.map(t => t.text),
+    ["[已脱敏]刹车异响", "车主", "[已脱敏] 轮胎鼓包", "[已脱敏]异响", "客户", "[已脱敏]轮胎鼓包", "[已脱敏]卡钳"]);
+  assert.deepEqual(mixed.privacyBoxes.map(b => b.type), ["name", "name", "name", "name", "name"]);
+});
+
+test("OCR retains labeled OEM numbers only outside contact fields", () => {
+  const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows([
+    ["宝马 空滤 13717590597"], ["联系电话 空滤 13717590597"], ["车主", "空滤 13717590597"], ["13717590597"],
+  ]));
+  assert.equal(scrubbedTokens[0].text, "宝马 空滤 13717590597");
+  assert.doesNotMatch(JSON.stringify(scrubbedTokens.slice(1)), /13717590597/);
+  assert.deepEqual(privacyBoxes.map(box => box.type), ["phone", "phone", "phone"]);
+});
+
+test("OCR prioritizes current mileage over maintenance intervals and scales 万公里", () => {
+  const mileage = (...rows: string[][]) => extractVehicleFromOcrTokens(receiptRows(rows)).mileageKm;
+  for (const label of ["进厂里程", "行驶里程", "当前里程", "表显里程", "里程数", "公里数", "里程"]) {
+    assert.equal(mileage(["下次保养里程 80,000 km"], [label, "4.2万公里"]), 42000, label);
+  }
+  assert.equal(mileage(["4.2万 km"]), 42000);
+  assert.equal(mileage(["车型", "丰田", "车龄 2 年", "4.2万公里"]), 42000);
+  assert.equal(mileage(["40,641 km"], ["80,000 km"]), undefined);
+  assert.equal(mileage(["行驶里程：3万公里"]), 30000);
+  assert.equal(mileage(["每5000公里保养一次"], ["40,641 km"]), 40641);
+  assert.equal(mileage(["建议里程 10000", "当前里程", "40,641 km"]), 40641);
+  for (const phrase of ["下次保养里程 80,000 km", "每5000公里保养一次", "保养里程：3万公里",
+    "建议 5000 公里", "间隔里程 5000", "下次 里程 5000", "5000公里保养一次"]) {
+    assert.equal(mileage([phrase]), undefined, phrase);
+  }
+});
+
+test("OCR uses fractional printed vehicle age before date-derived age", () => {
+  const vehicle = extractVehicleFromOcrTokens(receiptRows([
+    ["车型", "丰田", "车龄：", "1.5 年"], ["保修起始日 2020-01-01", "进厂时间 2025-01-01"],
+  ]));
+  assert.equal(vehicle.vehicleAgeYears, 1.5);
+  assert.equal(vehicle.vehicleModelHint, "丰田");
 });

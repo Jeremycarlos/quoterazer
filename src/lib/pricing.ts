@@ -94,6 +94,7 @@ export function estimateCostRmb(params: {
   inputTokens: number;
   outputTokens: number;
   liveSearchCalls?: number;
+  ocrCostRmb?: number;
   stage1InputTokens?: number;
   stage1OutputTokens?: number;
   stage2InputTokens?: number;
@@ -104,5 +105,6 @@ export function estimateCostRmb(params: {
   const [in1, in2] = splitTokens(params.inputTokens, params.stage1InputTokens, params.stage2InputTokens);
   const [out1, out2] = splitTokens(params.outputTokens, params.stage1OutputTokens, params.stage2OutputTokens);
   const tokenCost = (in1 * first.input + in2 * second.input + out1 * first.output + out2 * second.output) / 1_000_000;
-  return Math.round((tokenCost + (params.liveSearchCalls ?? 0) * 0.02) * 10_000) / 10_000;
+  const total = tokenCost + (params.liveSearchCalls ?? 0) * 0.02 + (params.ocrCostRmb ?? 0);
+  return Math.round(total * 10_000) / 10_000;
 }
