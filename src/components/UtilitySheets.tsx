@@ -344,12 +344,14 @@ export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: 
   </SheetFrame>;
 }
 
-export function PmTelemetrySheet({ stage2, detectionUsage, ...sheet }: SheetProps & {
-  stage2?: Stage2Output; detectionUsage?: DetectionUsage;
+export function PmTelemetrySheet({ stage2, detectionUsage, recheckUsage, ...sheet }: SheetProps & {
+  stage2?: Stage2Output; detectionUsage?: DetectionUsage; recheckUsage?: DetectionUsage;
 }) {
   const telemetry = stage2?.telemetry;
   const trace = stage2?.trace;
-  const { calls = 0, inputTokens = 0, outputTokens = 0, estimatedCostRmb = 0 } = detectionUsage ?? {};
+  const inputTokens = (detectionUsage?.inputTokens ?? 0) + (recheckUsage?.inputTokens ?? 0);
+  const outputTokens = (detectionUsage?.outputTokens ?? 0) + (recheckUsage?.outputTokens ?? 0);
+  const estimatedCostRmb = (detectionUsage?.estimatedCostRmb ?? 0) + (recheckUsage?.estimatedCostRmb ?? 0);
   const cost = (amount: number) => `¥${amount.toLocaleString("zh-CN", { maximumFractionDigits: 6 })}`;
   const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
   return <SheetFrame {...sheet} fromTop title="PM 评测轨迹与单次成本透视">
@@ -359,7 +361,8 @@ export function PmTelemetrySheet({ stage2, detectionUsage, ...sheet }: SheetProp
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">Stage 2 审计推理</dt><dd className="tabular break-words font-semibold">{telemetry.stage2Model} ({seconds(telemetry.stage2LatencyMs)})</dd></div>
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">单次 API 成本</dt>
           <dd className="tabular font-bold text-[var(--keep)]">{cost(telemetry.estimatedCostRmb + estimatedCostRmb)} / 单</dd>
-          {calls > 0 && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含车况预识别 {calls} 次 · {cost(estimatedCostRmb)}</dd>}
+          {detectionUsage && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含车况预识别 {detectionUsage.calls} 次 · {cost(detectionUsage.estimatedCostRmb)}</dd>}
+          {recheckUsage && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含单项重识 {recheckUsage.calls} 次模型调用 · {cost(recheckUsage.estimatedCostRmb)}</dd>}
         </div>
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">总耗时</dt><dd className="tabular font-semibold">{seconds(telemetry.stage1LatencyMs + telemetry.stage2LatencyMs)}</dd></div>
         <div className="qr-info col-span-2"><dt className="text-[10.5px] text-[var(--ink-3)]">核价路由命中 · Token</dt><dd className="tabular font-semibold">

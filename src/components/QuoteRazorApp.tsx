@@ -22,6 +22,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
   const goHome = () => handleStageAction("home");
   const trySample = () => startSampleAudit(sampleKey);
   const isMismatchDemo = Boolean(workflow.suspectItemId);
+  const canAdjust = workflow.editingLiveReport && !isMismatchDemo;
   const showPasscodePrompt = passcodeRequired || workflow.scanPasscodeError;
 
   function openShare() {
@@ -40,16 +41,6 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
       onCapture={openCapture} onOpenUtility={setActiveUtility} onOpenSample={startSampleAudit} onToast={showToast} />}
 
     {screen === "scan" && <>
-      <style>{`
-        @media (prefers-reduced-motion: no-preference) {
-          @keyframes audit-row-light { from { opacity: 0; } to { opacity: 1; } }
-          .qr-scan-photo .scan-row-mock { animation: audit-row-light 150ms ease-out both; }
-          .qr-scan-photo .scan-row-mock:nth-of-type(2) { animation-delay: 50ms; }
-          .qr-scan-photo .scan-row-mock:nth-of-type(3) { animation-delay: 100ms; }
-          .qr-scan-photo .scan-row-mock:nth-of-type(4) { animation-delay: 150ms; }
-          .qr-scan-photo .scan-row-mock:nth-of-type(n+5) { animation-delay: 200ms; }
-        }
-      `}</style>
       <header className="rep-nav">
         <button type="button" className="rep-nav-btn" onClick={goHome}><ChevronLeft size={16} aria-hidden="true" />首页</button>
         <span className="doc-stage" role="status">
@@ -78,13 +69,15 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
         </div>
       </section> : workflow.fast ? <div className="scan-screen" role="status">正在加载脱敏样单…</div>
         : <LaserScanTransition step={workflow.scanStep} sampleKey={sampleKey} pages={activePages}
-          stage1={workflow.stage1Preview} auditedItems={workflow.scanAuditedItems}
+          stage1={workflow.stage1Preview}
           shortCircuitReason={workflow.shortCircuitReason}
           onRetry={openCapture} onTrySample={trySample} />}
     </>}
 
     {screen === "report" && activeResult && summary && <>
       <DraggableAuditDrawer auditId={workflow.auditId} result={activeResult} pages={activePages}
+        onAdjustBox={canAdjust ? workflow.adjustItemBox : undefined}
+        onRecheckItem={canAdjust ? workflow.recheckItem : undefined} recheckingItemId={workflow.recheckingItemId}
         vehicleContext={workflow.reportVehicle} review={workflow.review} onReviewChange={workflow.updateReview}
         suspectItemId={workflow.suspectItemId} fallbackMode={workflow.fallbackMode}
         notice={isMismatchDemo ? "合计偏差演练模式 · 当前金额为模拟演示"
@@ -96,7 +89,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
       <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
         result={activeResult} summary={summary} vehicleContext={workflow.reportVehicle} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
-        stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage} />
+        stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage} recheckUsage={workflow.recheckUsage} />
     </>}
 
     <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} initialPages={pendingPages}

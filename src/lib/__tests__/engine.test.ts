@@ -1,8 +1,9 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../../data/samples.ts";
+import type { AuditReviewState } from "../../components/DraggableAuditDrawer.tsx";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
 import { isSafetyCriticalRawName, AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
 import {
@@ -17,10 +18,11 @@ import { computeDeterministicConfidence } from "../confidence.ts";
 import { computeSavingsSummary, computeSumCheck, estimateCostRmb } from "../pricing.ts";
 import { createRateLimiter, defaultAuditRateLimiter } from "../rate-limit.ts";
 import * as review from "../audit-review.ts";
+import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
   CaptureSheet, computeAuditSummary, CopilotChatSheet, CopyButton, DraggableAuditDrawer, elements, GarageSheet,
-  PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
+  LaserScanTransition, PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
 } from "./react-fixture.ts";
 
 const { buildDynamicRebuttals, buildTeleprompterScript, inferVehicleTierFromModel, teleprompterStatus } = review;
@@ -86,6 +88,49 @@ test("garage typing never pins a partial model tier or blocks late detection and
 
 const page = { id: "p0", pageIndex: 0, dataUrl: "data:image/png;base64,Yg==", width: 100, height: 200,
   sizeBytes: 1, sourceType: "image" as const, userMasked: false };
+
+test("receipt coordinates round-trip between y/x thousandths and percent crops", () => {
+  const crop = prep.box2dToPercentCrop([123, 21, 234, 999]);
+  assert.deepEqual(crop, { x: 2.1, y: 12.3, width: 97.8, height: 11.1 });
+  assert.deepEqual(prep.percentCropToBox2d(crop), [123, 21, 234, 999]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: -10, y: -20, width: 115, height: 34 }), [0, 0, 140, 1000]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: 100, y: 99.99, width: 0, height: 0 }), [999, 999, 1000, 1000]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: 0, y: 0, width: -5, height: 0.01 }), [0, 0, 1, 1]);
+});
+
+function mockCanvas(t: TestContext) {
+  const draws: unknown[][] = [];
+  const jpeg = "data:image/jpeg;base64,Y3JvcA==";
+  Object.assign(globalThis, {
+    Image: class {
+      onload!: () => void;
+      set src(url: string) { this.url = url; this.onload(); }
+      url = "";
+      naturalWidth = 100;
+      naturalHeight = 200;
+    },
+    document: { createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage: (...args: unknown[]) => draws.push(args) }),
+      toDataURL: () => jpeg,
+    }) },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "Image");
+  });
+  return { draws, jpeg };
+}
+
+test("box extraction reads the masked page, uses page-local pixels and retains its identity", async t => {
+  const { draws, jpeg } = mockCanvas(t);
+  const masked = { ...page, pageIndex: 1, userMasked: true };
+  const cropped = await prep.cropPageByBox2d(masked, [100, 150, 250, 900]);
+  assert.equal((draws[0][0] as { url: string }).url, masked.dataUrl);
+  assert.deepEqual(draws[0].slice(1), [15, 20, 75, 30, 0, 0, 75, 30]);
+  assert.deepEqual(cropped, { ...masked, dataUrl: jpeg, width: 75, height: 30, sizeBytes: 4 });
+  const partial = await prep.cropPageByBox2d(masked, [99.9, 149.9, 250.1, 900.1]);
+  assert.deepEqual([partial.width, partial.height], [77, 32]);
+});
 
 test("capture shows only photo entry and optional passcode until a page is selected", () => {
   const props = { open: true, onClose() {}, onSubmitPages() {} };
@@ -187,14 +232,82 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   assertReply(chat.current, ev);
 });
 
-test("restoring overlays re-centers the selected receipt row without another spotlight request", t => {
+test("uploaded receipts keep muted low-confidence boxes, one focused crop and one inline action", t => {
+  const stage1 = structuredClone(SAMPLES.corolla.stage1);
+  stage1.lineItems[0].boxConfidence = 0.2;
+  stage1.lineItems[1].pageIndex = 1;
+  const pages = [page, { ...page, id: "p1", pageIndex: 1 }];
+  let spotlightId: string | null = null, rechecked = "";
+  const props = { drawerHeight: 0, stage1, pages, items: computeAuditSummary(SAMPLES.corolla).items,
+    onSpotlight(id: string) { spotlightId = id; }, onRecheckItem(id: string) { rechecked = id; } };
+  const canvas = renderProbe(t, () => SpatialReceiptCanvas({ ...props, spotlightId }));
+  const html = () => renderToStaticMarkup(canvas.current);
+  assert.equal(html().match(/qr-box-muted/g)?.length, 5);
+  assert.doesNotMatch(html(), /ReactCrop|重识此框|叠框|降级/);
+  const box = elements(canvas.current).find(node => node.props["data-pid"] === "c2")!;
+  act(() => box.props.onClick());
+  assert.equal(spotlightId, "c2");
+  canvas.render();
+  const focused = html();
+  assert.equal(focused.match(/qr-box-muted/g)?.length, 4);
+  assert.equal(focused.match(/ReactCrop__crop-selection/g)?.length, 1);
+  assert.match(focused, /data-page="1".*qr-active-crop.*#2/);
+  assert.match(focused, /qr-pii/);
+  const bars = elements(canvas.current).filter(node => node.props.className?.startsWith("receipt-tools"));
+  assert.equal(bars.length, 1);
+  assert.doesNotMatch(bars[0].props.className, /\bflex-wrap\b/);
+  assert.equal(focused.match(/重识此框/g)?.length, 1);
+  clickButton(bars[0], "重识此框");
+  assert.equal(rechecked, "c2");
+  const busy = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, recheckingItemId: "c2", maskPii: false }));
+  assert.match(busy, /disabled=""[^>]*>重识中…/);
+  assert.doesNotMatch(busy, /qr-pii/);
+  const demo = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, fallbackMode: true }));
+  assert.match(demo, /低置信降级演示：识别置信度偏低时，请放大原单人工核对每项金额。/);
+  assert.doesNotMatch(demo, /ReactCrop|重识此框/);
+});
+
+test("crop nudges retain fractional percentages and publish only integer boxes", t => {
+  const adjustments: unknown[] = [];
+  const canvas = renderProbe(t, () => elements(SpatialReceiptCanvas({
+    drawerHeight: 0, pages: [page], stage1: SAMPLES.corolla.stage1, spotlightId: "c2",
+    onAdjustBox: (...args) => adjustments.push(args),
+  })));
+  const crop = () => canvas.current.find(node => node.props.crop)?.props;
+  assert.ok(crop());
+  const percent = { unit: "%", x: 1.0123, y: 30.034, width: 93, height: 4.05 };
+  act(() => crop().onChange({}, percent));
+  assert.deepEqual(crop().crop, percent);
+  assert.deepEqual(adjustments, [["c2", [300, 10, 341, 940]]]);
+});
+
+test("sample paper has neutral keyboard buttons and highlights just the selected row", () => {
+  const paper = renderToStaticMarkup(createElement(SpatialReceiptCanvas, {
+    drawerHeight: 0, sampleKey: "corolla", spotlightId: "c2",
+  }));
+  assert.equal(paper.match(/<button[^>]+class="p-row/g)?.length, 5);
+  assert.equal(paper.match(/spotlight/g)?.length, 1);
+  assert.match(paper, /p-row spotlight" data-pid="c2"/);
+  assert.doesNotMatch(paper, /hl-|p-chip|ReactCrop|重识此框|tabindex="-1"/);
+  const app = renderToStaticMarkup(createElement(QuoteRazorApp));
+  assert.match(app, /\.p-row:focus-visible\s*\{[^}]*outline:/);
+});
+
+test("live scanning shows only the masked page without verdict boxes", () => {
+  const props = { step: 2 as const, pages: [page], stage1: SAMPLES.corolla.stage1, auditedItems: SAMPLES.corolla.stage2.auditedItems };
+  const scan = renderToStaticMarkup(createElement(LaserScanTransition, props));
+  assert.match(scan, /qr-pii/);
+  assert.doesNotMatch(scan, /qr-box|scan-row-mock/);
+});
+
+test("repeated drawer focus re-centers the selected receipt row", t => {
   Object.assign(globalThis, {
     requestAnimationFrame: (callback: () => void) => callback(), cancelAnimationFrame() {},
     ResizeObserver: class { observe() {} disconnect() {} },
   });
-  let scrollTop = 0;
+  let scrollTop = 0, spotlightRequest = 1;
   const canvas = renderProbe(t, () => {
-    const nodes = elements(SpatialReceiptCanvas({ drawerHeight: 0, pages: [page], sampleKey: "corolla", spotlightId: "c2" }));
+    const nodes = elements(SpatialReceiptCanvas({ drawerHeight: 0, sampleKey: "corolla", spotlightId: "c2", spotlightRequest }));
     const row = nodes.find(node => node.props["data-pid"] === "c2");
     Object.assign(window, { getComputedStyle: () => ({ paddingBottom: "0px" }) });
     for (const { props } of nodes) {
@@ -205,16 +318,218 @@ test("restoring overlays re-centers the selected receipt row without another spo
         scrollTo: ({ top }: { top: number }) => { scrollTop = top; },
       } : { style: {}, offsetTop: 200, getBoundingClientRect: () => ({ height: 0 }) };
     }
-    return nodes.find(node => node.props["aria-pressed"] !== undefined)!.props;
   });
   t.after(() => {
     for (const key of ["requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver"]) Reflect.deleteProperty(globalThis, key);
   });
   assert.equal(scrollTop, 110);
-  act(() => canvas.current.onClick());
   scrollTop = 0;
-  act(() => canvas.current.onClick());
+  spotlightRequest++;
+  canvas.render();
   assert.equal(scrollTop, 110);
+});
+
+test("a focused card stays visible if rechecking moves it into the folded keep group", t => {
+  Object.assign(globalThis, { ResizeObserver: class { observe() {} disconnect() {} } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "ResizeObserver"); });
+  const result = structuredClone(SAMPLES.corolla);
+  const props = { result, pages: [page], auditId: "1", theme: "ferrari" as const,
+    onThemeChange() {}, onBack() {}, onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {} };
+  const fold = { open: false, contains: () => result.stage2.auditedItems[1].verdict === "standard_keep" };
+  const card = { dataset: { cid: "c2" } };
+  const report = renderProbe(t, () => {
+    const drawer = DraggableAuditDrawer(props);
+    const nodes = elements(drawer.type(drawer.props));
+    nodes.find(node => node.props.className === "normal-fold")!.props.ref.current = fold;
+    nodes.find(node => node.props.className === "drawer-scroll")!.props.ref.current = {
+      querySelectorAll: () => [card], clientHeight: 0,
+    };
+    return nodes;
+  });
+  act(() => report.current.find(node => node.props.item?.itemId === "c2")!.props.onFocusItem());
+  assert.equal(report.current.find(node => node.type === SpatialReceiptCanvas)?.props.spotlightId, "c2");
+  result.stage2.auditedItems = result.stage2.auditedItems.map(item => item.itemId === "c2"
+    ? { ...item, verdict: "standard_keep", defaultCheckedToCut: false } : item);
+  report.render();
+  assert.equal(fold.open, true);
+});
+
+test("adjusting a live box keeps the drawer mounted and rechecks only that masked page on demand", async t => {
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const drawer = () => props(DraggableAuditDrawer);
+  const { draws, jpeg } = mockCanvas(t);
+  const result = structuredClone(SAMPLES.corolla);
+  result.isSampleFallback = false;
+  result.stage1.detectedMeta.pageCount = 2;
+  result.stage1.detectedMeta.diagnosticNotes = ["原单备注"];
+  result.stage1.lineItems[1].pageIndex = 1;
+  const masked = { ...page, id: "masked", pageIndex: 1, userMasked: true, dataUrl: "data:image/jpeg;base64,YQ==" };
+  const box2d = [100, 150, 250, 900];
+  const updated = { rawName: "刹车片", quotedPrice: 300 };
+  const calls: RequestInit[] = [];
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({});
+    if (url === "/api/audit") return new Response("data: " + JSON.stringify({ type: "complete", result }) + "\n\n");
+    assert.equal(url, "/api/audit/recheck-item");
+    calls.push(init);
+    if (!status) throw new Error("offline");
+    if (status === 422) return Response.json({
+      code: "ITEM_NOT_FOUND", usage: { calls: 1, inputTokens: 80, outputTokens: 10, estimatedCostRmb: 0.001 },
+    }, { status });
+    if (status !== 200) return Response.json({}, { status });
+    return Response.json({
+      lineItem: { ...result.stage1.lineItems[1], ...updated, box2d, boxConfidence: 1 },
+      auditedItem: { ...result.stage2.auditedItems[1], ...updated, matchedStandardId: "brake_pads",
+        verdict: "verify_evidence", safetyGuardTriggered: true, isSafetyRelated: true, defaultCheckedToCut: false,
+        fairPriceMin: 200, fairPriceMax: 450, plainReason: "请核实厚度" },
+      diagnosticMeta: { hasFaultOrSafetyAlert: false, diagnosticNotes: ["原单备注"] },
+      usage: { calls: 2, inputTokens: 100, outputTokens: 20, estimatedCostRmb: 0.003 },
+    });
+  });
+  act(() => props(CaptureSheet).onDemoPasscodeChange("体验 + 1"));
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page, masked]); });
+  await act(async () => { props(GarageSheet).onSave(vehicle); });
+  const first = DraggableAuditDrawer(drawer());
+  const edits = { ...drawer().review, checked: { c3: false }, editedPrices: { c2: 12, c3: 410 } };
+  act(() => drawer().onReviewChange(edits, computeAuditSummary(drawer().result, edits)));
+  act(() => drawer().onAdjustBox("c2", box2d));
+  assert.equal(DraggableAuditDrawer(drawer()).key, first.key);
+  assert.deepEqual(drawer().result.stage1.lineItems[1], { ...result.stage1.lineItems[1], box2d, boxConfidence: 1 });
+  assert.equal(calls.length, 0);
+  assert.equal(draws.length, 0);
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.equal(calls.length, 1);
+  assert.equal((draws[0][0] as { url: string }).url, masked.dataUrl);
+  assert.equal(new Headers(calls[0].headers).get("x-demo-passcode"), encodeURIComponent("体验 + 1"));
+  assert.deepEqual(JSON.parse(String(calls[0].body)), {
+    imageDataUrl: jpeg, vehicleContext: { ...vehicle, vehicleModelHint: "丰田卡罗拉 1.2T" },
+    existingItem: { itemId: "c2", seq: 2, pageIndex: 1, box2d },
+    diagnosticContext: { diagnosticNotes: ["原单备注"] },
+    siblingItems: result.stage2.auditedItems.filter(item => item.itemId !== "c2")
+      .map(({ rawName, matchedStandardId }) => ({ rawName: rawName.normalize("NFKC"), matchedStandardId })),
+  });
+  const { stage1, stage2 } = drawer().result;
+  assert.equal(stage1.lineItems[1].rawName, "刹车片");
+  assert.match(stage2.auditedItems[1].symptomReason, /刹车片.*厚度/);
+  assert.deepEqual(stage2.auditedItems[2], result.stage2.auditedItems[2]);
+  assert.deepEqual(drawer().review, { ...edits, editedPrices: { c3: 410 } });
+  assert.deepEqual(stage2.sumCheck, { extractedTotal: 1630, printedTotal: 1860, sumMismatch: true });
+  assert.deepEqual([stage2.summary.totalQuoted, stage2.summary.estimatedSavingsMin, stage2.summary.estimatedSavingsMax],
+    [1630, 390, 415]);
+  assert.equal(props(CopilotChatSheet).summary.items[1].price, 300);
+  assert.equal(app.current[0].props.toast.message, "已重识第 #2 项并更新报价与结论");
+  const telemetry = renderToStaticMarkup(createElement(PmTelemetrySheet, { ...props(PmTelemetrySheet), open: true }));
+  assert.match(telemetry, /¥0\.039 \/ 单/);
+  assert.match(telemetry, /3,520 in \/ 1,700 out/);
+  assert.doesNotMatch(telemetry, /车况预识别/);
+  const symptoms = { ...drawer().review, symptomActive: true };
+  act(() => drawer().onReviewChange(symptoms, computeAuditSummary(drawer().result, symptoms)));
+  for (const [code, message] of [[422, /调整框选范围/], [401, /口令/], [429, /频繁/], [502, /稍后重试/], [0, /网络/]] as const) {
+    status = code;
+    await act(async () => { await drawer().onRecheckItem("c2"); });
+    assert.equal(drawer().result.stage2, stage2);
+    assert.deepEqual(props(PmTelemetrySheet).recheckUsage,
+      { calls: 3, inputTokens: 180, outputTokens: 30, estimatedCostRmb: 0.004 });
+    assert.match(app.current[0].props.toast.message, message);
+    assert.equal(drawer().recheckingItemId, null);
+  }
+  status = 200;
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.equal(JSON.parse(String(calls[1].body)).vehicleContext.hasAbnormalSymptom, false);
+  assert.equal(drawer().result.stage2.summary.estimatedSavingsMax, 0);
+  assert.equal(props(CopilotChatSheet).summary.checked.length, 0);
+  assert.equal(props(PmTelemetrySheet).recheckUsage.calls, 5);
+  act(() => app.current[0].props.onStageAction("sum-mismatch"));
+  assert.equal(drawer().onRecheckItem, undefined);
+  act(() => drawer().onBack());
+  const recent = app.current.find(node => node.props.onOpenRecent)!.props.recentQuotes[0];
+  assert.match(recent.subtitle, /1,630/);
+  assert.equal(recent.storeSavings, 0);
+});
+
+async function openLiveRecheck(t: TestContext) {
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const drawer = () => props(DraggableAuditDrawer);
+  mockCanvas(t);
+  const result = structuredClone(SAMPLES.corolla);
+  result.isSampleFallback = false;
+  result.stage1.detectedMeta.diagnosticNotes = ["发动机正常"];
+  result.stage1.lineItems[2].rawName = result.stage2.auditedItems[2].rawName = "节气门清洗 13800138000";
+  const response = Promise.withResolvers<Response>();
+  let requestBody = "";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({});
+    if (url === "/api/audit") return new Response("data: " + JSON.stringify({ type: "complete", result }) + "\n\n");
+    assert.equal(url, "/api/audit/recheck-item");
+    requestBody = String(init.body);
+    return response.promise;
+  });
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page]); });
+  await act(async () => { props(GarageSheet).onSave({ ...vehicle, vehicleModelHint: "  " }); });
+  const row = { rawName: "空调杀菌", quotedPrice: 200 };
+  const reply = {
+    lineItem: { ...result.stage1.lineItems[1], ...row },
+    auditedItem: { ...result.stage2.auditedItems[1], ...row, matchedStandardId: undefined },
+    diagnosticMeta: { hasFaultOrSafetyAlert: false, diagnosticNotes: ["发动机正常"] },
+    usage: { calls: 2, inputTokens: 100, outputTokens: 20, estimatedCostRmb: 0.003 },
+  };
+  const changeReview = (patch: Partial<AuditReviewState>) => {
+    const next = { ...drawer().review, ...patch };
+    act(() => drawer().onReviewChange(next, computeAuditSummary(drawer().result, next)));
+  };
+  return { drawer, changeReview, response, reply, request: () => JSON.parse(requestBody),
+    summary: () => props(CopilotChatSheet).summary };
+}
+
+test("recheck sends scrubbed siblings and a crop alert unchecks only the newly guarded sibling", async t => {
+  const { drawer, changeReview, response, reply, request, summary } = await openLiveRecheck(t);
+  changeReview({ checked: { c3: true, c4: true } });
+  response.resolve(Response.json({ ...reply,
+    diagnosticMeta: { hasFaultOrSafetyAlert: true, diagnosticNotes: ["发动机正常", "节气门损坏"] },
+  }));
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  const { stage1, stage2 } = drawer().result;
+  assert.equal(stage1.detectedMeta.hasFaultOrSafetyAlert, true);
+  assert.deepEqual(stage1.detectedMeta.diagnosticNotes, ["发动机正常", "节气门损坏"]);
+  assert.equal(stage2.auditedItems[1].verdict, "suggest_cut");
+  assert.equal(stage2.auditedItems[2].verdict, "verify_evidence");
+  assert.equal(stage2.auditedItems[2].safetyGuardTriggered, true);
+  assert.deepEqual(drawer().review.checked, { c4: true });
+  assert.equal(summary().items[2].checked, false);
+  assert.equal(summary().storeSavings, 640);
+  assert.deepEqual(request().siblingItems?.[1], { rawName: "节气门清洗", matchedStandardId: "throttle_clean" });
+  assert.doesNotMatch(JSON.stringify(request()), /13800138000/);
+  FinalAuditResultSchema.parse(drawer().result);
+});
+
+test("recheck keeps the detected model and the baseline verdict under a temporary symptom toggle", async t => {
+  const { drawer, changeReview, response, reply, request, summary } = await openLiveRecheck(t);
+  changeReview({ symptomActive: true });
+  response.resolve(Response.json(reply));
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.deepEqual(request().vehicleContext, { ...vehicle, vehicleModelHint: "丰田卡罗拉 1.2T" });
+  assert.equal(summary().items[1].verdict, "verify_evidence");
+  changeReview({ symptomActive: false });
+  assert.equal(summary().items[1].verdict, "suggest_cut");
+  assert.equal(summary().items[1].checked, true);
+  assert.equal(summary().items[2].verdict, "suggest_cut");
+});
+
+test("recheck preserves a manual price correction made while the request is in flight", async t => {
+  const { drawer, changeReview, response, reply, summary } = await openLiveRecheck(t);
+  changeReview({ editedPrices: { c2: 12 } });
+  let pending: Promise<void>;
+  await act(async () => { pending = drawer().onRecheckItem("c2"); });
+  assert.equal(drawer().recheckingItemId, "c2");
+  changeReview({ editedPrices: { c2: 235 } });
+  await act(async () => { response.resolve(Response.json(reply)); await pending; });
+  assert.equal(drawer().result.stage2.auditedItems[1].quotedPrice, 200);
+  assert.equal(drawer().review.editedPrices.c2, 235);
+  assert.equal(summary().items[1].price, 235);
+  assert.equal(drawer().result.stage2.sumCheck.extractedTotal, 1575);
 });
 
 test("garage edits rerun only live reports and preserve pages, detection usage and active symptoms", async t => {
@@ -257,6 +572,7 @@ test("garage edits rerun only live reports and preserve pages, detection usage a
   assert.deepEqual(props(GarageSheet).vehicleContext, locked);
 
   await act(async () => { await app.current[0].props.onSampleChange("bmw"); });
+  assert.equal(props(DraggableAuditDrawer).onRecheckItem, undefined);
   act(() => props(DraggableAuditDrawer).onEditVehicle());
   assert.deepEqual(props(GarageSheet).vehicleContext, SAMPLE_META.bmw.vehicleContext);
   assert.doesNotMatch(garage(), /重新审单/);

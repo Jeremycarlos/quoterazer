@@ -14,7 +14,9 @@ import { DetectedVehicleSchema } from "../audit-review.ts";
 import { generateValidated, hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model, type ResolvedModel } from "../providers.ts";
 import { scrubText, searchMaintenancePrice } from "../search-tool.ts";
 import { runStage1Vision } from "../stage1-vision.ts";
-import { createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, type AuditDeps } from "../stage2-audit.ts";
+import {
+  createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, handleRecheckItemRequest, type AuditDeps,
+} from "../stage2-audit.ts";
 
 const env = process.env;
 beforeEach(() => {
@@ -167,6 +169,210 @@ test("vehicle detection uses a separate ten-request IP window without spending t
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("Retry-After")) > 0);
   assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
+});
+
+const recheckBody = {
+  imageDataUrl: image.dataUrl, vehicleContext: body.vehicleContext,
+  existingItem: { itemId: "L7", seq: 7, pageIndex: 2, box2d: [100, 21, 150, 950] },
+};
+const recheckDecision = {
+  auditedItems: [{ ...SAMPLES.corolla.stage2.auditedItems[1], itemId: "L7", verdict: "suggest_cut",
+    lawCodes: ["GB/T 18344", "FAKE_ACT"], evWarrantyTip: "FAKE_ACT 《虚构规定》第九十九条" }],
+  negotiationScripts: SAMPLES.corolla.stage2.negotiationScripts,
+};
+
+test("recheck route gates access before parsing and has its own 15-request IP window", async () => {
+  const route = await import("../../app/api/audit/recheck-item/route.ts");
+  assert.equal(route.runtime, "nodejs");
+  assert.equal(route.maxDuration, 30);
+  isolatedEnv({ QUOTERAZOR_DEMO_PASSCODE: "体验 + 1" });
+  assert.equal((await route.POST(request("{"))).status, 401);
+  const headers = { "x-demo-passcode": encodeURIComponent("体验 + 1"), "x-real-ip": "192.0.2.94" };
+  for (let i = 0; i < 15; i++) {
+    const response = await route.POST(request(recheckBody, headers));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "NO_API_KEY");
+  }
+  const limited = await route.POST(request(recheckBody, headers));
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+  assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
+});
+
+test("recheck validates the image, box, diagnostics and streamed size before inference", async () => {
+  for (const data of [
+    { ...recheckBody, imageDataUrl: "data:image/jpeg;base64,abc" },
+    { ...recheckBody, existingItem: { ...recheckBody.existingItem, box2d: [1, 2, 1, 3] } },
+    { ...recheckBody, diagnosticContext: { diagnosticNotes: [42] } },
+    { ...recheckBody, siblingItems: [{ rawName: null }] },
+  ]) {
+    assert.equal((await handleRecheckItemRequest(request(data), mocks())).status, 400);
+  }
+  assert.equal((await handleRecheckItemRequest(request("a".repeat(3_670_017)), mocks())).status, 413);
+});
+
+test("recheck accepts Stage 1 notes longer than 240 characters and lists longer than 20", async () => {
+  const diagnosticNotes = ["检查正常".repeat(61), ...Array.from({ length: 20 }, (_, i) => `记录 ${i}`)];
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, diagnosticContext: { diagnosticNotes },
+  }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+    stage1GenerateObjectImpl: async () => ({ object: { found: true, rawName: "空调杀菌", quotedPrice: 180 } }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).diagnosticMeta, { hasFaultOrSafetyAlert: false, diagnosticNotes });
+});
+
+test("recheck bills only vision, including retries, for missing or blank rows", async () => {
+  for (const object of [{ found: false }, { found: true, rawName: "   ", quotedPrice: 0 }]) {
+    let attempts = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody), {
+      ...mocks(),
+      resolveStage1Model: () => ({ ...mockModel, displayModel: "google/gemini-2.5-flash" }),
+      stage1GenerateObjectImpl: async () => ({
+        object: object.found && ++attempts === 1 ? {} : object,
+        usage: { inputTokens: 1000, outputTokens: 100 },
+      }),
+      resolveStage2Model: () => { throw new Error("unexpected audit"); },
+    });
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), {
+      code: "ITEM_NOT_FOUND", message: "框选区域未识别到有效维修项目，请调整框选范围后重试。",
+      usage: object.found
+        ? { calls: 2, inputTokens: 2000, outputTokens: 200, estimatedCostRmb: 0.0079 }
+        : { calls: 1, inputTokens: 1000, outputTokens: 100, estimatedCostRmb: 0.004 },
+    });
+  }
+});
+
+test("recheck retries missing, null, negative or nonfinite prices and accepts an explicit zero", async () => {
+  for (const price of [{}, { quotedPrice: null }, { quotedPrice: -1 }, { quotedPrice: Infinity }]) {
+    let attempts = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody, { "x-real-ip": "192.0.2.95" }), {
+      ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+      stage1GenerateObjectImpl: async () => ({ object: {
+        found: true, rawName: "空调杀菌", ...(++attempts === 1 ? price : { quotedPrice: 0 }),
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const { lineItem, auditedItem, usage } = await response.json();
+    assert.equal(usage.calls, 3);
+    assert.equal(lineItem.quotedPrice, 0);
+    assert.equal(auditedItem.quotedPrice, 0);
+  }
+});
+
+test("recheck scrubs both diagnostic sources and protects brake pads despite a cut decision", async () => {
+  let prompt = "", query = "", vision = "";
+  const privateText = "沪A·69K2E LHGCM82633A004352 139-1842-7731 车主：林思远";
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, vehicleContext: { ...body.vehicleContext, vehicleModelHint: "丰田 " + privateText },
+    diagnosticContext: { hasFaultOrSafetyAlert: true, diagnosticNotes: ["原记录 " + privateText] },
+  }), {
+    ...mocks(),
+    stage1GenerateObjectImpl: async options => {
+      vision = JSON.stringify(options.messages);
+      return { object: { found: true, rawName: "刹车片 " + privateText, quotedPrice: 880, ocrConfidence: 95,
+        category: "parts", hasFaultOrSafetyAlert: false, diagnosticNotes: ["新记录 " + privateText] },
+        usage: { inputTokens: 1000, outputTokens: 100 } };
+    },
+    searchImpl: async options => {
+      query = JSON.stringify(options);
+      return { snippets: ["报价 260 元，电话 13812345678"], degraded: false };
+    },
+    stage2GenerateObjectImpl: async options => {
+      prompt = String(options.prompt);
+      return { object: recheckDecision, usage: { inputTokens: 500, outputTokens: 200 } };
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const result = await response.json();
+  assert.match(vision, /aW1hZ2U=/);
+  assert.match(query, /刹车片/);
+  assert.match(prompt, /"hasFaultOrSafetyAlert":true/);
+  assert.match(prompt, /原记录.*新记录/);
+  assert.match(prompt, /brake_pads/);
+  assert.match(prompt, /报价 260 元/);
+  assert.deepEqual(result.diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: ["原记录", "新记录"] });
+  assert.doesNotMatch(prompt + query + JSON.stringify(result), /沪A|69K2E|LHGCM|139-1842|林思远|13812345678|虚构规定|FAKE_ACT|aW1hZ2U=/);
+  assert.deepEqual(result.lineItem, { id: "L7", seq: 7, pageIndex: 2, box2d: [100, 21, 150, 950], boxConfidence: 1,
+    rawName: "刹车片", category: "parts", quotedPrice: 880, ocrConfidence: 0.95 });
+  const item = result.auditedItem;
+  assert.deepEqual([item.itemId, item.seq, item.matchedStandardId, item.fairPriceMin, item.fairPriceMax, item.confidence],
+    ["L7", 7, "brake_pads", 200, 450, "high"]);
+  assert.deepEqual([item.verdict, item.safetyGuardTriggered, item.defaultCheckedToCut], ["verify_evidence", true, false]);
+  assert.deepEqual(item.lawCodes, ["GB/T 18344"]);
+  assert.deepEqual(result.usage, { calls: 2, inputTokens: 1500, outputTokens: 300, estimatedCostRmb: 0.0254 });
+});
+
+test("recheck attributes warnings across siblings but still guards affected and unattributed rows", async () => {
+  for (const [rawName, original, crop, verdict] of [
+    ["空调杀菌", ["节气门损坏"], [], "suggest_cut"],
+    ["空调杀菌", [], ["节气门损坏"], "suggest_cut"],
+    ["节气门清洗", ["节气门损坏"], [], "verify_evidence"],
+    ["空调杀菌", ["节气门损坏"], ["未知系统告警"], "verify_evidence"],
+    ["干冰清洗", ["发动机损坏"], [], "verify_evidence"],
+  ] as const) {
+    const response = await handleRecheckItemRequest(request({
+      ...recheckBody, diagnosticContext: { hasFaultOrSafetyAlert: original.length > 0, diagnosticNotes: original },
+      siblingItems: [{ rawName: "节气门清洗", matchedStandardId: "throttle_clean" }, { rawName: "发动机检查" }],
+    }, { "x-real-ip": "192.0.2.96" }), {
+      ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+      stage1GenerateObjectImpl: async () => ({ object: {
+        found: true, rawName, quotedPrice: 180, hasFaultOrSafetyAlert: crop.length > 0, diagnosticNotes: crop,
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const { auditedItem, diagnosticMeta } = await response.json();
+    assert.equal(auditedItem.verdict, verdict);
+    assert.equal(auditedItem.safetyGuardTriggered, verdict === "verify_evidence");
+    assert.deepEqual(diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: [...original, ...crop] });
+  }
+});
+
+test("recheck protects ordinary rows when the crop reveals a new unattributed alert", async () => {
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, diagnosticContext: { hasFaultOrSafetyAlert: false },
+  }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+    stage1GenerateObjectImpl: async () => ({ object: {
+      found: true, rawName: "空调杀菌", category: "labor", quotedPrice: 240, hasFaultOrSafetyAlert: true,
+    } }),
+  });
+  assert.equal(response.status, 200);
+  const { auditedItem, diagnosticMeta } = await response.json();
+  assert.deepEqual(diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: [] });
+  assert.equal(auditedItem.verdict, "verify_evidence");
+  assert.equal(auditedItem.defaultCheckedToCut, false);
+});
+
+test("recheck shares one retry across stages and accounts for failed generations", async () => {
+  for (const invalid of ["vision", "audit", "both"]) {
+    let vision = 0, auditCalls = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody), {
+      ...mocks(),
+      stage1GenerateObjectImpl: async () => ({
+        object: ++vision === 1 && invalid !== "audit" ? {} :
+          { found: true, rawName: "刹车片", category: "parts", quotedPrice: 420, ocrConfidence: null },
+        usage: { inputTokens: 100 },
+      }),
+      stage2GenerateObjectImpl: async () => ({
+        object: ++auditCalls === 1 && invalid !== "vision" ? {} : recheckDecision,
+        usage: { outputTokens: 50 },
+      }),
+    });
+    assert.equal(vision + auditCalls, 3);
+    if (invalid === "both") assert.equal(response.status, 502);
+    else {
+      assert.equal(response.status, 200);
+      const { auditedItem, usage } = await response.json();
+      assert.equal(auditedItem.verdict, "verify_evidence");
+      assert.equal(usage.calls, 3);
+      assert.equal(usage.inputTokens, invalid === "vision" ? 200 : 100);
+      assert.equal(usage.outputTokens, invalid === "vision" ? 50 : 100);
+    }
+  }
 });
 
 test("live SSE validates every frame, reconstructs totals, and records all eleven trace steps", async () => {

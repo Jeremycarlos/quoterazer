@@ -1,3 +1,5 @@
+import type { Box2D } from "../types/audit.ts";
+
 export type PreparedPage = {
   id: string;
   pageIndex: number;
@@ -13,6 +15,25 @@ export type PreparedPage = {
 export const MAX_UPLOAD_PAGES = 3;
 const MAX_LONG_EDGE = 1440;
 const MAX_BYTES = 400_000;
+
+export type CropRectPercent = { x: number; y: number; width: number; height: number };
+
+function clampBox([top, left, bottom, right]: Box2D, width = 1000, height = 1000): Box2D {
+  const clamp = (value: number, min: number, max: number) =>
+    Math.min(max, Math.max(min, Math.round(value) || 0));
+  const y = clamp(top, 0, height - 1);
+  const x = clamp(left, 0, width - 1);
+  return [y, x, clamp(bottom, y + 1, height), clamp(right, x + 1, width)];
+}
+
+export function box2dToPercentCrop(box2d: Box2D): CropRectPercent {
+  const [top, left, bottom, right] = clampBox(box2d);
+  return { x: left / 10, y: top / 10, width: (right - left) / 10, height: (bottom - top) / 10 };
+}
+
+export function percentCropToBox2d({ x, y, width, height }: CropRectPercent): Box2D {
+  return clampBox([y * 10, x * 10, (y + height) * 10, (x + width) * 10]);
+}
 
 type ImageSource = HTMLCanvasElement | HTMLImageElement | ImageBitmap;
 type JpegOptions = { maxLongEdge?: number; quality?: number; maxBytes?: number };
@@ -162,6 +183,24 @@ export async function prepareUploadFiles(
     }
   }
   return pages;
+}
+
+export async function cropPageByBox2d(page: PreparedPage, box2d: Box2D): Promise<PreparedPage> {
+  const image = await loadImage(page.dataUrl);
+  // OCR can return fractional coordinates. Round outwards only after projecting to pixels.
+  const [top, left, bottom, right] = box2d;
+  const [y, x, endY, endX] = clampBox([
+    Math.floor(top * page.height / 1000), Math.floor(left * page.width / 1000),
+    Math.ceil(bottom * page.height / 1000), Math.ceil(right * page.width / 1000),
+  ], page.width, page.height);
+  const width = endX - x, height = endY - y;
+  const { canvas, context } = makeCanvas(width, height);
+  try {
+    context.drawImage(image, x, y, width, height, 0, 0, width, height);
+    return { ...page, ...compressImageToJpeg(canvas) };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
 }
 
 export async function applyMaskStrokesToPage(page: PreparedPage, maskCanvas: HTMLCanvasElement): Promise<PreparedPage> {

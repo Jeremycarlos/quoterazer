@@ -17,6 +17,7 @@ const loader = registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
+    if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
     if (!url.endsWith(".tsx")) return next(url, context);
     const { outputText } = ts.transpileModule(readFileSync(new URL(url), "utf8"), {
       compilerOptions: { jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -26,6 +27,7 @@ const loader = registerHooks({
 });
 export const { CopyButton, GarageSheet, PmTelemetrySheet } = await import("../../components/UtilitySheets.tsx");
 export const { SpatialReceiptCanvas } = await import("../../components/SpatialReceiptCanvas.tsx");
+export const { LaserScanTransition } = await import("../../components/LaserScanTransition.tsx");
 export const { computeAuditSummary, DraggableAuditDrawer } = await import("../../components/DraggableAuditDrawer.tsx");
 export const { QuoteRazorApp } = await import("../../components/QuoteRazorApp.tsx");
 export const { CaptureSheet } = await import("../../components/CaptureSheet.tsx");
