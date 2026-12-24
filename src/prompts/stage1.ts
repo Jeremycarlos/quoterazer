@@ -1,4 +1,4 @@
-import type { OcrToken } from "../lib/ocr-provider.ts";
+import { groupOcrRows, type OcrToken } from "../lib/ocr-provider.ts";
 import type { AuditRequest } from "../types/audit.ts";
 
 export const PROMPT_VERSION = "v1.2";
@@ -26,12 +26,30 @@ export const STAGE1_OCR_SYSTEM_PROMPT = `你是维保工单 OCR 分组器。OCR 
 ${quoteRules()}
 2. ${metaRules}
 3. ${itemRules}
-4. 每项只返回 id、seq、pageIndex（从 0 开始）、rawName、category、quotedPrice 和非空字符串数组 sourceTokenIds。按 y 行带、x 列和缩进归组。列全本页该项目从序号到金额的所有原始 ID（如 "p0_3"），包括该组全部子行和小计，勿串组或跨页。禁止猜测或输出坐标、置信度和隐私框。
+4. 每项只返回 id、seq、pageIndex（从 0 开始）、rawName、category、quotedPrice 和非空字符串数组 sourceTokenIds。输入格式为 ID[y上-下,x左-右] 文字，数组只填本页原始 ID（如 "p0_3"）。禁止猜测或输出坐标、置信度和隐私框。
+平铺编号表（序号｜编号｜项目名称｜每工时收费｜标准工时｜折扣率｜工时费）每个序号一项。逐列核对 y 范围和 x 位置，即使表格倾斜，sourceTokenIds 也只能包含该编号行的全部词块，从序号到最右侧金额，严禁混入相邻编号行。工时费为正数时照录该金额，否则照录每工时收费中的正数（如 60、95），两列均留白或为 0.00 才填 0。
+分组工单（宝马/奔驰/奥迪 4S 等）按缩进和小计分组。若组标题行明确标有“小计: 0.00”（如被代金券/抵用券抵扣归零），quotedPrice 必须严格填 0，严禁取子行中的工时费或零件费（如 85.99）。rawName 仅保留组标题及本组安全部件、故障码、“非原厂件”或报修要点，避免罗列零件编号。sourceTokenIds 必须列全本组标题、全部子行和小计的 ID，确保合并框覆盖整组。
 5. ${diagnosticRules}`;
 
 export function formatOcrTokens(tokens: readonly OcrToken[]): string {
-  return tokens.map(({ id, box2d: [top, left, bottom, right], text }) =>
-    `[${id} y=${top}..${bottom} x=${left}..${right}] ${text.replace(/[\r\n]+/g, " ")}`).join("\n");
+  const format = ({ id, box2d: [top, left, bottom, right], text }: OcrToken) =>
+    `${id}[y${top}-${bottom},x${left}-${right}] ${text.replace(/[\r\n]+/g, " ")}`;
+  if (tokens.every(token => token.rowIndex !== undefined)) {
+    const lines: string[] = [];
+    let currentRow = -1;
+    let bucket: string[] = [];
+    for (const token of tokens) {
+      if (bucket.length && token.rowIndex !== currentRow) {
+        lines.push(bucket.join(" | "));
+        bucket = [];
+      }
+      currentRow = token.rowIndex!;
+      bucket.push(format(token));
+    }
+    if (bucket.length) lines.push(bucket.join(" | "));
+    return lines.join("\n");
+  }
+  return groupOcrRows(tokens).map(row => row.map(format).join(" | ")).join("\n");
 }
 
 export function buildStage1OcrUserPrompt(pagesTokens: OcrToken[][], vehicleContext: AuditRequest["vehicleContext"]) {

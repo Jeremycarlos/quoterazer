@@ -1581,9 +1581,10 @@ test("ACS3 signs binary bytes and the sorted RFC 3986 query with a fixed timesta
   assert.equal(canonicalQuery, "A=%E8%BD%A6%20%2B%2F&Z=%21%27%28%29%2A~");
   assert.equal(headers["x-acs-date"], "2026-01-02T03:04:05Z");
   assert.equal(headers["x-acs-content-sha256"], "2f2e272d087efb57e3a8964f71e382d401c15c42b7a3daf3655a0861ef1754f9");
+  assert.equal(headers["x-acs-action"], "RecognizeGeneral");
   assert.equal(headers.Authorization, "ACS3-HMAC-SHA256 Credential=test-id," +
     "SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version," +
-    "Signature=1a9aa0dd303fd6341048bc306f095cebb2f186dda0575e2ddf5e1cce011b5441");
+    "Signature=42b5cb00c34da368b8b8d9ee7e46414006765dca9a20a3642d2d3184bb7e1fd2");
 });
 
 test("Aliyun OCR orders skewed polygon rows, clips bounds and ignores blank words", () => {
@@ -1596,13 +1597,23 @@ test("Aliyun OCR orders skewed polygon rows, clips bounds and ignores blank word
   ] };
   const page = parseAliyunOcrResponse({ RequestId: "req", Data: JSON.stringify(data) }, 0);
   assert.deepEqual(page.tokens, [
-    { id: "p0_0", pageIndex: 0, text: "左", box2d: [103, 0, 123, 100], confidence: 1 },
-    { id: "p0_1", pageIndex: 0, text: "右", box2d: [98, 400, 121, 500], confidence: 0.93 },
-    { id: "p0_2", pageIndex: 0, text: "第二行", box2d: [130, 20, 155, 60], confidence: 0.85 },
-    { id: "p0_3", pageIndex: 0, text: "末尾", box2d: [999, 999, 1000, 1000], confidence: 0 },
+    { id: "p0_0", pageIndex: 0, text: "左", box2d: [103, 0, 123, 100], confidence: 1, rowIndex: 0 },
+    { id: "p0_1", pageIndex: 0, text: "右", box2d: [98, 400, 121, 500], confidence: 0.93, rowIndex: 0 },
+    { id: "p0_2", pageIndex: 0, text: "第二行", box2d: [130, 20, 155, 60], confidence: 0.85, rowIndex: 1 },
+    { id: "p0_3", pageIndex: 0, text: "末尾", box2d: [999, 999, 1000, 1000], confidence: 0, rowIndex: 2 },
   ]);
   assert.equal(parseAliyunOcrResponse({ Data: data }, 1).tokens[0].id, "p1_0");
   assert.throws(() => parseAliyunOcrResponse({ Data: { prism_wordsInfo: [] } }, 0));
+});
+
+test("Aliyun OCR keeps all 13 tilted repair rows in order without chaining into the next row", () => {
+  const rows = Array.from({ length: 13 }, (_, i) => [String(i + 1), "项目" + (i + 1), String(60 + i)]);
+  // Each row tilts up to the right by 8 units. Successive right edges are 10 units apart.
+  const words = rows.flatMap((row, i) => row.map((word, j) => ({
+    word, x: 20 + j * 400, y: 300 + i * 10 - j * 4, width: 100, height: 20,
+  })));
+  const { tokens } = parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo: words.reverse() } });
+  assert.deepEqual(tokens.map(t => t.text), rows.flat());
 });
 
 function receiptRows(rows: string[][], pageIndex = 0) {
@@ -1649,6 +1660,13 @@ test("same-row labels mask short or damaged identifiers, split salutations and m
   assert.doesNotMatch(JSON.stringify(scrubbedTokens), /12345|LBV|8678|吴敏|张三|赵丽|139/);
 });
 
+test("Red Flag repair headers beside 主修人 stay visible while a staff name is masked", () => {
+  const headers = ["工时费", "主修人", "备注"];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([headers, ["经办人：", "颜从彪"]]));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), [...headers, "经办人：", "[已脱敏]"]);
+  assert.deepEqual(privacyBoxes, [{ type: "name", pageIndex: 0, box2d: [26, 196, 54, 364] }]);
+});
+
 test("4S six-row and three-row groups use only unique, same-page token boxes and confidence", () => {
   const tokens = receiptRows(Array.from({ length: 9 }, (_, i) => [String(i), "项目", "金额"]));
   const map = new Map([...tokens, ...receiptRows([["跨页"]], 1)].map(t => [t.id, t]));
@@ -1670,6 +1688,30 @@ test("vehicle detection reads adjacent model, mileage and rounded age without le
   assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
     ["车型:辛战锋 先生"], ["进厂里程 20410"], ["购车日期:2020年1月1日", "出单日期:2023年2月1日"],
   ])), { mileageKm: 20410, vehicleAgeYears: 3 });
+});
+
+test("BMW vehicle details come from the cells below the 4S column headers", () => {
+  const rows = [
+    ["车牌号", "底盘号", "车型描述", "车型", "保修起始日", "进厂时间", "里程数"],
+    ["京AJD172", "LBV31DU05RSF46855", "BMW X3 xDrive30i", "G08GF", "2024/09/26", "2026/08/28 08:48", "40,641 km"],
+  ];
+  const words = rows.flatMap((row, i) => row.map((word, j) => ({
+    word, x: j * 140 + 5 * i, y: 100 + i * 30, width: i ? 130 : 80, height: 18,
+  })));
+  const { tokens } = parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo: words } });
+  assert.deepEqual(extractVehicleFromOcrTokens(tokens), {
+    vehicleModelHint: "BMW X3 xDrive30i", mileageKm: 40641, vehicleAgeYears: 2, vehicleTier: "luxury_bba",
+  });
+});
+
+test("vehicle columns exclude other headers and read unitless mileage only in the same column and page", () => {
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["品牌车型", "里程数", "备注"], ["红旗 EQM5", "20410", "其他"],
+  ])), { vehicleModelHint: "红旗 EQM5", vehicleTier: "new_energy_ev", mileageKm: 20410 });
+  assert.deepEqual(extractVehicleFromOcrTokens([
+    ...receiptRows([["车型描述", "车型", "单号"], [], [], ["远处文字"]]),
+    ...receiptRows([[], ["跨页文字"]], 1),
+  ]), {});
 });
 
 test("OCR covers split identifiers, inline short fields and the name in an adjacent contact token", () => {
@@ -1741,6 +1783,29 @@ test("OCR retains labeled OEM numbers only outside contact fields", () => {
   assert.equal(scrubbedTokens[0].text, "宝马 空滤 13717590597");
   assert.doesNotMatch(JSON.stringify(scrubbedTokens.slice(1)), /13717590597/);
   assert.deepEqual(privacyBoxes.map(box => box.type), ["phone", "phone", "phone"]);
+});
+
+test("BMW letter-prefixed OEM codes survive OCR and the Stage 2 privacy check", () => {
+  const codes = ["B13718577171", "B16127451424", "A13800138000"];
+  const rows = codes.flatMap(code => [[code], ["零件", code]]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows(rows));
+  assert.deepEqual(privacyBoxes, []);
+  assert.deepEqual(scrubbedTokens.map(t => t.text), rows.flat());
+  for (const rawName of codes) {
+    assert.equal(scrubPiiText(rawName).scrubbed, rawName);
+    assert.doesNotThrow(() => buildStage2UserPrompt({ ...promptBase, lineItems: [{ ...line, rawName }] }));
+  }
+});
+
+test("only a same-row part tag exempts bare OEM digits, never contact numbers", () => {
+  const parts = ["零件", "配件", "项目号", "编号", "物料号"].map(tag => [tag, "13718577171"]);
+  const phones = ["电话13800138000", "Tel13800138000", "phone13800138000", "wx13800138000", "18612572015", "135****6855"];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([
+    ...parts, ["零件"], ...phones.map(number => [number]),
+  ]));
+  assert.deepEqual(privacyBoxes.map(box => box.type), phones.map(() => "phone"));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), [...parts.flat(), "零件", ...phones.map(() => "[已脱敏]")]);
+  for (const value of phones) assert.doesNotMatch(scrubPiiText(value).scrubbed, /\d/);
 });
 
 test("OCR prioritizes current mileage over maintenance intervals and scales 万公里", () => {

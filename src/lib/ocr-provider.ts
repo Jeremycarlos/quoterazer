@@ -6,7 +6,7 @@ import { inferVehicleTierFromModel, type DetectedVehicle } from "./audit-review.
 import { scrubPiiText } from "./guardrails.ts";
 
 const ALIYUN_OCR_ENDPOINT = "ocr-api.cn-hangzhou.aliyuncs.com";
-const ALIYUN_OCR_ACTION = "RecognizeAdvanced";
+const ALIYUN_OCR_ACTION = "RecognizeGeneral";
 const ALIYUN_OCR_VERSION = "2021-07-07";
 export const ALIYUN_OCR_COST_PER_PAGE_RMB = 0.002;
 
@@ -57,6 +57,7 @@ export interface OcrToken {
   text: string;
   box2d: Box2D;
   confidence: number;
+  rowIndex?: number;
 }
 export interface OcrPageResult {
   pageIndex: number;
@@ -66,17 +67,33 @@ export interface OcrPageResult {
 }
 
 const center = ({ box2d: b }: OcrToken) => (b[0] + b[2]) / 2;
+const xCenter = ({ box2d: b }: OcrToken) => (b[1] + b[3]) / 2;
 
-function rowsInOrder(tokens: readonly OcrToken[]) {
+function estimateSkewSlope(words: readonly Word[], width: number, height: number) {
+  const slopes: number[] = [];
+  for (const entry of words) {
+    if (entry.pos?.length !== 4) continue;
+    const [tl, tr, , bl] = entry.pos;
+    const dx = tr.x - tl.x, dy = tr.y - tl.y, h = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+    if (dx > 20 && h > 0 && dx >= h * 2.5 && Math.abs(dy) / dx < 0.25) {
+      slopes.push((dy * 1000 / height) / (dx * 1000 / width));
+    }
+  }
+  if (slopes.length < 3) return 0;
+  slopes.sort((a, b) => a - b);
+  return slopes[Math.floor(slopes.length / 2)];
+}
+
+export function groupOcrRows(tokens: readonly OcrToken[], slope = 0) {
+  const yAligned = (token: OcrToken) => center(token) - slope * (xCenter(token) - 500);
   const rows: OcrToken[][] = [];
-  for (const token of [...tokens].sort((a, b) => a.pageIndex - b.pageIndex || center(a) - center(b))) {
+  for (const token of [...tokens].sort((a, b) => a.pageIndex - b.pageIndex || yAligned(a) - yAligned(b))) {
     const row = rows.at(-1);
-    const anchor = row?.[0];
+    const anchor = row?.[0]; // Keep the first center fixed so skew cannot chain into the next row.
     if (row && anchor && anchor.pageIndex === token.pageIndex) {
       const [top, , bottom] = token.box2d, [y1, , y2] = anchor.box2d;
       const minHeight = Math.min(bottom - top, y2 - y1);
-      if (Math.min(bottom, y2) - Math.max(top, y1) >= minHeight * 0.5 ||
-        center(token) - center(anchor) <= minHeight * 0.55) {
+      if (yAligned(token) - yAligned(anchor) <= minHeight * 0.48) {
         row.push(token);
         continue;
       }
@@ -84,6 +101,10 @@ function rowsInOrder(tokens: readonly OcrToken[]) {
     rows.push([token]);
   }
   return rows.map(row => row.sort((a, b) => a.box2d[1] - b.box2d[1]));
+}
+
+function rowsInOrder(tokens: readonly OcrToken[], slope = 0) {
+  return groupOcrRows(tokens, slope);
 }
 
 interface Word {
@@ -105,8 +126,10 @@ export function parseAliyunOcrResponse(response: { Data?: unknown; RequestId?: s
   const width = data?.width || data?.orgWidth, height = data?.height || data?.orgHeight;
   if (!(Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0 &&
     Array.isArray(data.prism_wordsInfo))) throw new Error("Invalid OCR result");
+  const words = data.prism_wordsInfo as Word[];
+  const slope = estimateSkewSlope(words, width, height);
   const tokens: OcrToken[] = [];
-  for (const entry of data.prism_wordsInfo as Word[]) {
+  for (const entry of words) {
     if (typeof entry?.word !== "string" || !entry.word.trim()) continue;
     const { x, y, pos, prob } = entry;
     const xs = pos?.length === 4 ? pos.map(p => p.x) : [x, x + entry.width];
@@ -116,8 +139,15 @@ export function parseAliyunOcrResponse(response: { Data?: unknown; RequestId?: s
     const confidence = typeof prob === "number" && Number.isFinite(prob) ? Math.max(0, Math.min(1, prob / 100)) : 0.85;
     tokens.push({ id: "", pageIndex, text: entry.word.trim(), box2d: [top, left, bottom, right], confidence });
   }
-  const sorted = rowsInOrder(tokens).flat();
-  sorted.forEach((token, i) => { token.id = "p" + pageIndex + "_" + i; });
+  const grouped = rowsInOrder(tokens, slope);
+  const sorted: OcrToken[] = [];
+  grouped.forEach((row, rowIndex) => {
+    for (const token of row) {
+      token.id = "p" + pageIndex + "_" + sorted.length;
+      token.rowIndex = rowIndex;
+      sorted.push(token);
+    }
+  });
   return { pageIndex, width, height, tokens: sorted };
 }
 
@@ -184,8 +214,20 @@ const mask = "[已脱敏]";
 const nameLabel = /客户(?:姓名|名称)?|车主(?:姓名)?|送修人|驾驶[员人]|联[系络]人|经办人|服务顾问|主修人|姓名|owner(?:name)?/i;
 const isNameLabel = new RegExp("^(?:" + nameLabel.source + ")$", "i");
 const nameField = new RegExp("^(?:" + nameLabel.source + ")[ :#=-]+(.+)$", "i");
-const identifierLabel = /^(车牌(?:号码?)?|牌号|底盘号|车架号|VIN|(?:我的)?(?:联系|移动)?电话|手机号?|传真)\s*[:#=-]?\s*/i;
+const identifierLabel = /^(车牌(?:号码?)?|牌号|底盘号|车架号|VIN|(?:我的)?(?:联系|移动)?电话|手机号?|传真|(?:tel|phone|wx)(?=[\d\s:#=-]|$))\s*[:#=-]?\s*/i;
 const nonPerson = /公司|^(?:一般客户|普通客户|单位|企业|电话|手机|车牌|车型|车架号|联系人|服务顾问|主修人)/;
+const tableLabel = /序号|维修项目编号|维修项目名称|项目号|物料号|每工时收费|标准工时|备注|金额|单价|数量|工时费?|材料费|折扣率?|小计|总价|合计|颜色|日期|时间|方式|编号|名称|类型|标识|客户签字|收银员签字|服务顾问签字/;
+const modelLabel = /车型描述|品牌车型|车型/;
+const startDateLabel = /保修起始日(?:期)?|购车日期/;
+const endDateLabel = /进厂时间|进厂日期|出单日期/;
+const mileageLabel = /(?:进厂|行驶|当前|表显)?里程数?|公里数/;
+const vehicleLabel = [modelLabel, startDateLabel, endDateLabel, mileageLabel].map(re => re.source).join("|");
+const isVehicleLabel = new RegExp("^(?:" + vehicleLabel + ")[ :]*$");
+const fieldLabel = [
+  vehicleLabel, tableLabel.source, nameLabel.source,
+  /车牌(?:号码?)?|牌号|底盘号|车架号|VIN|车身颜色|车辆颜色|单号|车龄|电话|手机|传真/.source,
+].join("|");
+const isFieldLabel = new RegExp("^(?:" + fieldLabel + ")[ :#=-]*$", "i");
 
 function startsWithSymptom(text: string) {
   return isDiagnosticAlert(text.slice(0, 2)) || /^(?:失火|缺火|亮灯|渗油)/.test(text);
@@ -218,7 +260,7 @@ function scrubOcrField(input: string, previous = "", next = "") {
   }
 
   // A bare label is useful for layout and must not get the value's privacy box.
-  if (isNameLabel.test(text.replace(/[ :#=-]+$/, "")) || /^车主电话[: ]*$/.test(text) ||
+  if (isFieldLabel.test(text) || /^车主电话[: ]*$/.test(text) ||
     /^(?:客户名称|车主)[ :]*(?:一般客户|普通客户|[一-龥]*公司)$/.test(text)) return { types, scrubbed: input };
 
   const field = identifierLabel.exec(text);
@@ -226,7 +268,8 @@ function scrubOcrField(input: string, previous = "", next = "") {
   let value = field ? text.slice(field[0].length) : text.replace(/^[:\s]+/, "");
   if (/^(车牌(?:号码?)?|牌号)$/.test(label) && /[A-Z0-9*]{3}/i.test(value)) return { types, scrubbed: redact("plate") };
   if (/^(底盘号|车架号|VIN)$/i.test(label) && /[A-Z0-9*]{4}/i.test(value)) return { types, scrubbed: redact("vin") };
-  if (/(电话|手机号?|传真)$/.test(label) && /[\d*]{3}/.test(value)) return { types, scrubbed: redact("phone") };
+  if (/(电话|手机号?|传真|tel|phone|wx)$/i.test(label) && /[\d*]{3}/.test(value)) return { types, scrubbed: redact("phone") };
+  if (/^(零件|配件|项目号|编号|物料号)$/.test(label) && /^1[3-9]\d{9}$/.test(value)) return { types, scrubbed: input };
 
   const adjacentName = isNameLabel.test(label) || /^(先生|女士|小姐)$/.test(next);
   // Let scrubPiiText handle ordinary inline labels. Separate safety terms that
@@ -283,21 +326,40 @@ export function detectPrivacyFromOcrTokens(tokens: readonly OcrToken[]) {
 }
 
 function dateAfter(text: string, label: RegExp) {
-  const match = new RegExp("(?:" + label.source + ")\\s*:?\\s*(\\d{4})[-./年](\\d{1,2})[-./月](\\d{1,2})").exec(text);
+  const match = new RegExp("(?:" + label.source + ")[ :]*(\\d{4})[-./年](\\d{1,2})[-./月](\\d{1,2})").exec(text);
   if (!match) return;
   const [, year, month, day] = match.map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));
   if (date.getUTCMonth() === month - 1 && date.getUTCDate() === day) return date.getTime();
 }
 
-const mileageLabel = /(?:进厂|行驶|当前|表显)?里程数?|公里数/;
 const mileageValue = /(\d[\d,]*(?:\.\d+)?)\s*(万)?/;
 const odometer = new RegExp("(?:" + mileageLabel.source + ")[ :]*" + mileageValue.source, "g");
 const distance = new RegExp(mileageValue.source + /\s*(?:km\b|公里)/.source, "gi");
+const modelField = new RegExp("(?:" + modelLabel.source + ")[ :]*([^\\n]*)");
 const modelBoundary = new RegExp([
-  nameLabel.source, mileageLabel.source, distance.source,
-  /\[已脱敏\]|先生|女士|小姐|车牌|车架|(?:车[辆身]?)?颜色|底盘号|VIN|保修|购车|进厂|出单|车龄|电话/.source,
+  fieldLabel, distance.source,
+  /\[已脱敏\]|先生|女士|小姐|车架|保修|购车|进厂|出单/.source,
 ].join("|"), "i");
+
+// In the first row beneath a header, prefer the closest column center when boxes overlap.
+function valueBelow(label: OcrToken, rows: OcrToken[][]) {
+  const [, left, bottom, right] = label.box2d;
+  for (const row of rows) {
+    let best: OcrToken | undefined, nearest = Infinity;
+    for (const token of row) {
+      const [top, x1, , x2] = token.box2d;
+      if (token.pageIndex !== label.pageIndex || top <= bottom || top - bottom > 55) continue;
+      const offset = Math.abs(x1 + x2 - left - right) / 2;
+      const overlap = x1 < right && x2 > left;
+      if (offset < nearest && (overlap || offset <= Math.max(right - left, x2 - x1) * 0.65)) {
+        best = token;
+        nearest = offset;
+      }
+    }
+    if (best) return best.text;
+  }
+}
 
 function currentMileage(rows: string[]) {
   const toKm = ([, value, unit]: RegExpMatchArray) =>
@@ -320,7 +382,15 @@ function currentMileage(rows: string[]) {
 
 export function extractVehicleFromOcrTokens(tokens: readonly OcrToken[]): DetectedVehicle {
   const { scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
-  const rows = rowsInOrder(scrubbedTokens).map(row => row.map(t => t.text.normalize("NFKC")).join(" "));
+  const bands = rowsInOrder(scrubbedTokens);
+  const rows = bands.map((row, i) => row.map((token, j) => {
+    const text = token.text.normalize("NFKC");
+    if (!isVehicleLabel.test(text)) return text;
+    const right = row[j + 1]?.text.normalize("NFKC");
+    if (right && !isFieldLabel.test(right)) return text;
+    const below = valueBelow(token, bands.slice(i + 1))?.normalize("NFKC");
+    return below && !isFieldLabel.test(below) ? text + " " + below : text;
+  }).join(" "));
   const text = rows.join("\n");
   const vehicle: DetectedVehicle = {};
   const mileage = currentMileage(rows);
@@ -329,14 +399,14 @@ export function extractVehicleFromOcrTokens(tokens: readonly OcrToken[]): Detect
   if (age && Number(age[1]) <= 200) {
     vehicle.vehicleAgeYears = Number(age[1]);
   } else {
-    const start = dateAfter(text, /保修起始日(?:期)?|购车日期/);
-    const end = dateAfter(text, /进厂时间|出单日期/);
+    const start = dateAfter(text, startDateLabel);
+    const end = dateAfter(text, endDateLabel);
     if (start !== undefined && end !== undefined && end >= start) {
       const years = Math.round((end - start) / (365.25 * 86_400_000));
       if (years <= 200) vehicle.vehicleAgeYears = years;
     }
   }
-  const model = /(?:车型描述|品牌车型|车型)[ :]*([^\n]*)/.exec(text)?.[1].split(modelBoundary, 1)[0].trim();
+  const model = modelField.exec(text)?.[1].split(modelBoundary, 1)[0].trim();
   if (model && model.length <= 120 && /[一-龥a-z]/i.test(model)) {
     vehicle.vehicleModelHint = model;
     const tier = inferVehicleTierFromModel(model);

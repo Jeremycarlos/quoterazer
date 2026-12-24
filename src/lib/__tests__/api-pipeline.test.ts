@@ -1553,7 +1553,7 @@ test("Aliyun OCR credentials enable parallel signed binary posts with per-page c
       assert.ok(init.signal);
       const headers = new Headers(init.headers);
       assert.equal(headers.get("content-type"), "application/octet-stream");
-      assert.equal(headers.get("x-acs-action"), "RecognizeAdvanced");
+      assert.equal(headers.get("x-acs-action"), "RecognizeGeneral");
       assert.match(headers.get("authorization")!, /^ACS3-HMAC-SHA256 Credential=test-id,/);
       nonces.add(headers.get("x-acs-signature-nonce")!);
       bodies.push(Buffer.from(init.body as Uint8Array).toString());
@@ -1626,7 +1626,7 @@ test("OCR audit retries invalid source IDs once, sends only scrubbed text and ch
   }), deps));
   assert.equal(prompts.length, 2);
   for (const prompt of prompts) {
-    assert.match(prompt, /\[p0_11 y=150\.\.170 x=510\.\.670\] 机油\+机滤/);
+    assert.match(prompt, /p0_11\[y150-170,x510-670\] 机油\+机滤/);
     assert.match(prompt, /\[已脱敏\]/);
     assert.doesNotMatch(prompt, privateHeader);
   }

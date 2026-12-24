@@ -144,8 +144,13 @@ function hasOwnerName(text: string): boolean {
 const mobile = /(?<!\d)(?:(?:\+|00)?86[\s.·_/-]*)?1[\s.·_/-]*[3-9](?:[\s.·_/-]*\d){9}(?!\d)/g;
 // International notation can omit the area code's leading zero, as in +86-10.
 const labeledLandline = /(?:电话|座机|固话|联系电话|热线)\s*[:=-]?\s*(?:(?:\+|00)?86[\s.-]*)?(?:0\d{2,3}|[12]\d)[\s.-]?\d{3,4}[\s.-]?\d{4}(?!\d)/;
-const partPrefix = /(?:OEM|零件号|配件号|件号|料号|配件|零件|空滤|机滤|滤芯|滤清器|火花塞|刹车片)\s*[:#-]?\s*$/i;
-const contactCue = /微信|同号|WX|热线|咨询|联系|拨打|客服|电话|手机|致电|找.+(?:先生|女士)|Tel|Phone/i;
+const partPrefix = /[a-z]$|(?:OEM|零件号|配件号|件号|料号|配件|零件|项目号|编号|空滤|机滤|滤芯|滤清器|火花塞|刹车片)\s*[:：#-]?\s*$/i;
+const contactCue = /微信|同号|WX|热线|咨询|联系|拨打|客服|电话|手机|致电|找.+(?:先生|女士)|Tel|Phone|Mobile|WeChat/i;
+
+// The scrubber and final prompt gate must agree. A contact cue overrides any OEM prefix.
+export function isOemPartNumber(text: string, number: string, index: number) {
+  return /^\d{11}$/.test(number) && partPrefix.test(text.slice(0, index)) && !contactCue.test(text);
+}
 
 function hasResidualPii(key: string, value: string): boolean {
   const text = value.normalize("NFKC")
@@ -165,14 +170,11 @@ function hasResidualPii(key: string, value: string): boolean {
     const name = candidate.trim();
     if (!ownerAction.test(name) && !vehicleDescription.test(name) && !automotiveAcronym.test(name) && !faultCode.test(name)) return true;
   }
-  // A contact cue anywhere in this field overrides its part-number context.
-  const allowsPartCode = (key === "rawName" || key === "snippet") && !contactCue.test(labels);
+  const allowsPartCode = key === "rawName" || key === "snippet";
   const phoneText = labels.replace(/\(\s*(\d{1,4})\s*\)/g, " $1 ");
   if (labeledLandline.test(phoneText)) return true;
   for (const match of phoneText.matchAll(mobile)) {
-    if (!allowsPartCode || !/^\d{11}$/.test(match[0]) || !partPrefix.test(phoneText.slice(0, match.index))) {
-      return true;
-    }
+    if (!allowsPartCode || !isOemPartNumber(phoneText, match[0], match.index)) return true;
   }
   return false;
 }
