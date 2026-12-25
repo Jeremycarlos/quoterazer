@@ -718,19 +718,12 @@ const prototypeStyles = `
   border-bottom: 1px solid #EEF2F6;
   cursor: pointer;
 }
-.qr-stage .p-row.hl-cut { background: rgba(220, 38, 38, 0.08); box-shadow: inset 3px 0 0 #DC2626; }
-.qr-stage .p-row.hl-diy { background: rgba(217, 119, 6, 0.09); box-shadow: inset 3px 0 0 #D97706; }
-.qr-stage .p-row.hl-verify { background: rgba(37, 99, 235, 0.09); box-shadow: inset 3px 0 0 #2563EB; }
-.qr-stage .p-row.hl-keep { background: transparent; }
 .qr-stage .p-row.spotlight {
-  outline: 2px solid #E11D2E;
-  outline-offset: -2px;
-  background: rgba(225, 29, 46, 0.13) !important;
+  box-shadow: inset 0 0 0 2px #1E293B;
+  background: #F1F5F9;
   border-radius: 4px;
 }
-.qr-stage .p-row.no-hl { background: transparent !important; box-shadow: none !important; outline: none !important; }
 .qr-stage .p-name { font-size: 11.5px; color: #0F172A; line-height: 1.3; }
-.qr-stage .p-chip { display: inline-block; font-size: 9px; font-weight: 600; padding: 0 4px; border-radius: 3px; margin-left: 4px; }
 .qr-stage .p-price { font-size: 12px; font-weight: 700; color: #0F172A; flex-shrink: 0; }
 .qr-stage .paper-total {
   display: flex; justify-content: space-between;
@@ -1192,12 +1185,45 @@ const prototypeStyles = `
 .qr-stage .qr-scan-reject .ms-close { margin-top: 8px; width: 100%; }
 .qr-stage .receipt-layer { touch-action: none; overscroll-behavior: contain; overflow-anchor: none; }
 .qr-stage .receipt-tools { touch-action: pan-y; }
+.qr-stage .receipt-tools .qr-recheck { color: var(--verify); border-color: var(--verify-border); background: var(--verify-bg); }
 .qr-stage .p-row { width: 100%; text-align: left; }
-.qr-stage .qr-photo { position: relative; overflow: hidden; isolation: isolate; border-radius: 7px; background: #fff; }
-.qr-stage .qr-photo > img { display: block; width: 100%; height: auto; pointer-events: none; }
-.qr-stage .qr-box { position: absolute; padding: 0; display: flex; justify-content: flex-start; align-items: start; }
-.qr-stage .qr-box .p-chip { margin: 0; pointer-events: none; }
-.qr-stage .qr-pii { position: absolute; z-index: 2; overflow: hidden; }
+.qr-stage .p-row:focus-visible { outline: 2px solid #1D4ED8; outline-offset: 1px; }
+.qr-stage .qr-photo { position: relative; isolation: isolate; border-radius: 7px; background: #fff; }
+.qr-stage .qr-photo > img { display: block; width: 100%; height: auto; border-radius: inherit; pointer-events: none; }
+.qr-stage .qr-box-muted {
+  position: absolute; padding: 0; cursor: pointer; background: transparent; opacity: .4;
+  border: 1px solid #64748B; border-radius: 2px; --box-color: #475569;
+}
+.qr-stage .qr-box-muted:focus-visible { opacity: 1; }
+.qr-stage .qr-box-tag {
+  position: absolute; top: 0; left: 0; pointer-events: none; border-radius: 2px; padding: 0 3px;
+  font: 600 9px/13px system-ui; color: white; background: var(--box-color);
+}
+/* Size the transparent crop surface to the page. Only the selection receives pointer events. */
+.qr-stage .qr-active-crop { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.qr-stage .qr-active-crop.cut { --box-color: #DC2626; }
+.qr-stage .qr-active-crop.diy { --box-color: #B45309; }
+.qr-stage .qr-active-crop.verify { --box-color: #2563EB; }
+.qr-stage .qr-active-crop.keep { --box-color: #047857; }
+.qr-stage .qr-active-crop .ReactCrop__child-wrapper { height: 100%; }
+.qr-stage .qr-active-crop .ReactCrop__crop-mask { display: none; }
+.qr-stage .qr-photo .qr-active-crop .ReactCrop__crop-selection {
+  pointer-events: auto; animation: none; background: transparent; border-radius: 2px;
+  box-shadow: inset 0 0 0 2px var(--box-color), 0 0 0 1px #fff;
+}
+.qr-stage .qr-active-crop .ReactCrop__drag-handle {
+  display: block; width: 13px; height: 13px; border-radius: 50%;
+  background: var(--box-color); border: 2px solid white; box-shadow: 0 1px 4px #0F172A80;
+}
+.qr-stage .qr-active-crop .ReactCrop__drag-handle:focus-visible,
+.qr-stage .qr-active-crop .ReactCrop__crop-selection:focus-visible { outline: 2px solid #0F172A; outline-offset: 2px; }
+@media (pointer: coarse) {
+  .qr-stage .qr-active-crop .ReactCrop__drag-handle::before { content: ""; position: absolute; inset: -7px; }
+}
+.qr-stage .qr-active-crop .ReactCrop__selection-addon { pointer-events: none; }
+.qr-stage .qr-active-label { position: absolute; inset: 0; }
+.qr-stage .qr-active-label .qr-box-tag { top: -12px; left: 10px; font-size: 10px; }
+.qr-stage .qr-pii { position: absolute; z-index: 2; overflow: hidden; pointer-events: none; }
 .qr-stage .qr-pii .pii-tag { display: flex; inset: 0; background: rgba(241,245,249,.93); backdrop-filter: blur(8px); }
 .qr-stage .qr-page-break {
   margin: 6px 0; padding: 3px 0; border-block: 1px dashed #94A3B8;

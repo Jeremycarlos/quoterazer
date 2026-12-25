@@ -2,8 +2,10 @@
 
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { LockKeyhole } from "lucide-react";
+import { ReactCrop, type PercentCrop } from "react-image-crop";
+import "react-image-crop/dist/ReactCrop.css";
 import { SAMPLE_META, SAMPLES } from "../../data/samples";
-import type { PreparedPage } from "@/lib/image-prep";
+import { box2dToPercentCrop, percentCropToBox2d, type PreparedPage } from "@/lib/image-prep";
 import type { AuditSampleKey, Box2D, Stage1Output, Verdict } from "@/types/audit";
 import type { ReviewItem } from "./DraggableAuditDrawer";
 import { ZoomControls } from "./ZoomControls";
@@ -13,12 +15,6 @@ export const verdictPresentation: Record<Verdict, { tone: string; label: string 
   negotiate_or_diy: { tone: "diy", label: "可自购" },
   verify_evidence: { tone: "verify", label: "需索证核实" },
   standard_keep: { tone: "keep", label: "手册常规" },
-};
-
-const chipColors: Record<string, CSSProperties> = {
-  cut: { background: "#FEF2F2", color: "#B91C1C" },
-  diy: { background: "#FFFBEB", color: "#B45309" },
-  verify: { background: "#EFF6FF", color: "#1D4ED8" },
 };
 
 export function boxStyle([yMin, xMin, yMax, xMax]: Box2D): CSSProperties {
@@ -37,6 +33,9 @@ export interface SpatialReceiptCanvasProps {
   spotlightId?: string | null;
   spotlightRequest?: number;
   onSpotlight?: (itemId: string) => void;
+  onAdjustBox?: (itemId: string, box2d: Box2D) => void;
+  onRecheckItem?: (itemId: string) => void;
+  recheckingItemId?: string | null;
   maskPii?: boolean;
   fallbackMode?: boolean;
 }
@@ -50,7 +49,7 @@ function SamplePii({ value, masked }: { value: string; masked: boolean }) {
 
 export function SpatialReceiptCanvas({
   drawerHeight, pages = [], stage1, items = [], sampleKey, spotlightId, spotlightRequest, onSpotlight,
-  maskPii = true, fallbackMode = false,
+  onAdjustBox, onRecheckItem, recheckingItemId, maskPii = true, fallbackMode = false,
 }: SpatialReceiptCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const topSpacer = useRef<HTMLDivElement>(null);
@@ -59,13 +58,12 @@ export function SpatialReceiptCanvas({
   const suppressClick = useRef(false);
   const [panning, setPanning] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [showOverlays, setShowOverlays] = useState(true);
+  const [draft, setDraft] = useState<{ id: string; crop: PercentCrop } | null>(null);
   const sample = sampleKey ? SAMPLE_META[sampleKey] : undefined;
   const lines = stage1?.lineItems ?? (sampleKey ? SAMPLES[sampleKey].stage1.lineItems : []);
   const byId = new Map(items.map(item => [item.itemId, item]));
-  const sampleItems = sampleKey ? new Map(SAMPLES[sampleKey].stage2.auditedItems.map(item => [item.itemId, item])) : undefined;
-  const lowConfidence = lines.some(line => line.boxConfidence < 0.6);
-  const fallback = fallbackMode || lowConfidence;
+  const focused = !fallbackMode && lines.find(line =>
+    line.id === spotlightId && pages.some(page => page.pageIndex === line.pageIndex));
 
   useEffect(() => {
     const layer = viewport.current;
@@ -112,12 +110,12 @@ export function SpatialReceiptCanvas({
       window.clearTimeout(settleTimer);
       observer.disconnect();
     };
-  }, [spotlightId, spotlightRequest, fallback, pages.length, sampleKey, lines.length, zoom, showOverlays]);
+  }, [spotlightId, spotlightRequest, fallbackMode, pages.length, sampleKey, lines.length, zoom]);
 
   function startPan(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0) return;
     suppressClick.current = false;
-    if ((event.target as Element).closest(".receipt-tools")) return;
+    if ((event.target as Element).closest(".receipt-tools, .ReactCrop__crop-selection")) return;
     drag.current = {
       id: event.pointerId, x: event.clientX, y: event.clientY, moved: false,
       left: event.currentTarget.scrollLeft, top: event.currentTarget.scrollTop,
@@ -160,40 +158,45 @@ export function SpatialReceiptCanvas({
         suppressClick.current = false;
       }
     }}>
-    <div className={`receipt-tools ${pages.length ? "sticky left-3 top-0 z-10 flex-wrap bg-[var(--bg-app)]" : ""}`}>
+    <div className={`receipt-tools ${pages.length ? "sticky left-3 top-0 z-10 bg-[var(--bg-app)]" : ""}`}>
       {pages.length > 0 && <ZoomControls zoom={zoom} max={2.5} onChange={setZoom} />}
-      {pages.length > 0 && !fallback && <button type="button" className="icon-pill-btn"
-        aria-pressed={showOverlays} onClick={() => setShowOverlays(visible => !visible)}>
-        {showOverlays ? "隐藏叠框" : "显示叠框"}
+      {focused && <button type="button" className="icon-pill-btn qr-recheck"
+        disabled={!onRecheckItem || Boolean(recheckingItemId)} onClick={() => onRecheckItem?.(focused.id)}>
+        {recheckingItemId === focused.id ? "重识中…" : "重识此框"}
       </button>}
-      <span className="text-[10.5px] text-[var(--ink-3)]">
+      <span className="truncate text-[10.5px] text-[var(--ink-3)]">
         {pages.length > 1 && `共 ${pages.length} 页 · `}{zoom > 1 ? "拖动查看原单" : "可按住原单上下拖动"}
       </span>
     </div>
-    {fallback && <div className="fallback-strip visible" role="status">
-      {lowConfidence
-        ? <><strong>定位防错位降级：</strong>该单明细密集或框位置信度偏低，已关闭叠框防误导，可放大原单或上拉清单核价。</>
-        : <><strong>兜底模式：</strong>已关闭叠框防错位，请上拉清单核价。</>}
+    {fallbackMode && <div className="fallback-strip visible" role="status">
+      低置信降级演示：识别置信度偏低时，请放大原单人工核对每项金额。
     </div>}
     <div ref={topSpacer} aria-hidden="true" />
     {pages.length > 0 ? [...pages].sort((a, b) => a.pageIndex - b.pageIndex).map((page, index) =>
       <Fragment key={page.id}>
         {index > 0 && <div className="qr-page-break">—— 第 {page.pageIndex + 1} 页 ——</div>}
-        <div className="qr-photo" style={{ width: `${zoom * 100}%` }}>
+        <div className="qr-photo" data-page={page.pageIndex} style={{ width: `${zoom * 100}%` }}>
           {/* Keep the displayed pixels identical to those sent to Stage 1. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={page.dataUrl} alt={`报价单第 ${page.pageIndex + 1} 页`} width={page.width} height={page.height} draggable={false} />
-          {!fallback && showOverlays && lines.filter(line => line.pageIndex === page.pageIndex).map(line => {
-            const item = byId.get(line.id);
-            const verdict = item?.verdict ?? "standard_keep";
-            const { tone, label } = verdictPresentation[verdict];
-            return <button type="button" key={line.id} data-pid={line.id}
-              className={`p-row qr-box hl-${tone} ${spotlightId === line.id ? "spotlight" : ""}`}
-              style={{ ...boxStyle(line.box2d), bottom: "auto", borderBottom: 0 }}
+          {!fallbackMode && lines.filter(line => line.pageIndex === page.pageIndex).map(line => {
+            if (line.id !== spotlightId) return <button type="button" key={line.id} data-pid={line.id}
+              className="qr-box qr-box-muted" style={boxStyle(line.box2d)}
               aria-label={`第 ${line.seq} 项，${line.rawName}`} onClick={() => onSpotlight?.(line.id)}>
-              {verdict !== "standard_keep" && <span className="p-chip" style={chipColors[tone]}>#{line.seq}</span>}
-              <span className="sr-only">{label}</span>
+              <span className="qr-box-tag">#{line.seq}</span>
             </button>;
+            const { tone } = verdictPresentation[byId.get(line.id)?.verdict ?? "standard_keep"];
+            const crop: PercentCrop = draft?.id === line.id ? draft.crop : { unit: "%", ...box2dToPercentCrop(line.box2d) };
+            return <ReactCrop key={line.id} className={`qr-active-crop ${tone}`} crop={crop}
+              keepSelection minWidth={1} minHeight={1} disabled={recheckingItemId === line.id}
+              onChange={(_, nextPercent) => {
+                // Preserve sub-thousandth keyboard nudges until they add up to a box coordinate.
+                setDraft({ id: line.id, crop: nextPercent });
+                onAdjustBox?.(line.id, percentCropToBox2d(nextPercent));
+              }}
+              renderSelectionAddon={() => <span className="qr-active-label" data-pid={line.id}>
+                <span className="qr-box-tag">#{line.seq}</span>
+              </span>} />;
           })}
           {maskPii && stage1?.privacyBoxes.filter(box => box.pageIndex === page.pageIndex).map((box, i) =>
             <span key={i} className="qr-pii" style={boxStyle(box.box2d)}>
@@ -217,16 +220,12 @@ export function SpatialReceiptCanvas({
       </div>}
       {lines.map((line, i) => {
         const item = byId.get(line.id);
-        const verdict = item?.verdict ?? sampleItems?.get(line.id)?.verdict ?? "standard_keep";
-        const { tone, label } = verdictPresentation[verdict];
         const pageBreak = i > 0 && lines[i - 1].pageIndex !== line.pageIndex;
         return <Fragment key={line.id}>
           {pageBreak && <div className="qr-page-break">—— 第 {line.pageIndex + 1} 页（工时与耗材续页 · 自动拼接） ——</div>}
-          <button type="button" className={`p-row ${fallback ? "no-hl" : `hl-${tone}`} ${spotlightId === line.id ? "spotlight" : ""}`}
+          <button type="button" className={spotlightId === line.id ? "p-row spotlight" : "p-row"}
             data-pid={line.id} onClick={() => onSpotlight?.(line.id)}>
-            <span className="p-name">{line.seq}. {line.rawName}
-              {!fallback && verdict !== "standard_keep" && <span className="p-chip" style={chipColors[tone]}>#{line.seq} {label}</span>}
-            </span>
+            <span className="p-name">{line.seq}. {line.rawName}</span>
             <span className="p-price tabular">¥{item?.price ?? line.quotedPrice}</span>
           </button>
         </Fragment>;

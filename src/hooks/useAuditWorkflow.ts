@@ -6,14 +6,19 @@ import { computeAuditSummary, formatMoney, type AuditReviewState, type AuditRevi
 import { mileageText, type HomeUtility, type RecentQuote, type VehicleContext } from "@/components/HomeDashboard";
 import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
-import type { PreparedPage } from "@/lib/image-prep";
+import { cropPageByBox2d, type PreparedPage } from "@/lib/image-prep";
 import { readAuditStream } from "@/lib/audit-stream";
 import { DetectedVehicleSchema, reportVehicle, type DetectedVehicle, type DetectionUsage } from "@/lib/audit-review";
-import type {
-  AuditedItem, AuditRequest, AuditSampleKey, FinalAuditResult, Stage1Output, VehicleTier,
+import { applySafetyGuardrails } from "@/lib/guardrails";
+import { scrubText } from "@/lib/search-tool";
+import {
+  AuditedItemSchema, DiagnosticContextSchema, Stage1LineItemSchema, type AuditRequest, type AuditSampleKey, type Box2D,
+  type FinalAuditResult, type Stage1Output, type VehicleTier,
 } from "@/types/audit";
 
 const MAX_HISTORY = 5;
+const recheckUsageSchema = DetectedVehicleSchema.shape.usage.unwrap();
+const diagnosticMetaSchema = DiagnosticContextSchema.required();
 const sampleByTier: Record<VehicleTier, AuditSampleKey> = {
   mainstream_ice: "corolla", luxury_bba: "bmw", new_energy_ev: "byd",
 };
@@ -27,7 +32,6 @@ interface Scan extends Upload {
   step: ScanStep;
   fast: boolean;
   stage1?: Stage1Output;
-  auditedItems?: AuditedItem[];
   rejection?: string;
   error?: string;
   passcodeError?: boolean;
@@ -35,6 +39,7 @@ interface Scan extends Upload {
 
 interface Quote extends Upload {
   id: string;
+  recheckUsage?: DetectionUsage;
   vehicle: VehicleContext;
   result: FinalAuditResult;
   noApiKeyFallback: boolean;
@@ -48,6 +53,15 @@ function jsonHeaders(passcode = ""): Record<string, string> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (passcode.trim()) headers["x-demo-passcode"] = encodeURIComponent(passcode.trim());
   return headers;
+}
+
+function addUsage(previous: DetectionUsage | undefined, usage: DetectionUsage): DetectionUsage {
+  return previous ? {
+    calls: previous.calls + usage.calls,
+    inputTokens: previous.inputTokens + usage.inputTokens,
+    outputTokens: previous.outputTokens + usage.outputTokens,
+    estimatedCostRmb: previous.estimatedCostRmb + usage.estimatedCostRmb,
+  } : usage;
 }
 
 function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = computeAuditSummary(result, review)): RecentQuote {
@@ -112,6 +126,7 @@ export function useAuditWorkflow() {
   const [scan, setScan] = useState<Scan | null>(null);
   const [history, setHistory] = useState<(Quote & { recent: RecentQuote })[]>([]);
   const [auditId, setAuditId] = useState("");
+  const [recheckingItemId, setRecheckingItemId] = useState<string | null>(null);
   const [mismatch, setMismatch] = useState<ReturnType<typeof simulateMismatch>>(null);
   const [fallbackMode, setFallbackMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
@@ -143,12 +158,7 @@ export function useAuditWorkflow() {
         const detected: DetectedVehicle = response.ok ? DetectedVehicleSchema.parse(await response.json()) : {};
         if (signal.aborted) return;
         const { usage } = detected;
-        if (usage) setPendingUsage(previous => previous ? {
-          calls: previous.calls + usage.calls,
-          inputTokens: previous.inputTokens + usage.inputTokens,
-          outputTokens: previous.outputTokens + usage.outputTokens,
-          estimatedCostRmb: previous.estimatedCostRmb + usage.estimatedCostRmb,
-        } : usage);
+        if (usage) setPendingUsage(previous => addUsage(previous, usage));
         setDetectedVehicle(detected);
       } catch {
         if (!signal.aborted) setDetectedVehicle({});
@@ -213,6 +223,8 @@ export function useAuditWorkflow() {
 
   function changeAudit(id: string) {
     request.current?.abort();
+    request.current = null;
+    setRecheckingItemId(null);
     closeSheets();
     setToast(null);
     setScan(null);
@@ -233,7 +245,124 @@ export function useAuditWorkflow() {
     else if (quote && quote.review !== next) {
       const updated = { ...quote, review: next };
       const recent = recentQuote(updated, nextSummary);
-      setHistory(previous => previous.map(item => item.id === auditId ? { ...updated, recent } : item));
+      setHistory(previous => previous.map(item => item.id === auditId ? { ...item, review: next, recent } : item));
+    }
+  }
+
+  function adjustItemBox(itemId: string, box2d: Box2D) {
+    if (!editingLiveReport || mismatch || recheckingItemId === itemId) return;
+    setHistory(previous => previous.map(entry => {
+      if (entry.id !== auditId) return entry;
+      const { stage1 } = entry.result;
+      const lineItems = stage1.lineItems.map(line => line.id === itemId ? { ...line, box2d, boxConfidence: 1 } : line);
+      return { ...entry, result: { ...entry.result, stage1: { ...stage1, lineItems } } };
+    }));
+  }
+
+  async function recheckItem(itemId: string) {
+    if (!editingLiveReport || !quote || mismatch || fallbackMode || request.current) return;
+    const { lineItems, detectedMeta } = quote.result.stage1;
+    const line = lineItems.find(item => item.id === itemId);
+    const page = quote.pages.find(page => page.pageIndex === line?.pageIndex);
+    if (!line || !page) return showToast("未找到对应原单，请重新选择项目。");
+    const { seq, pageIndex, box2d } = line;
+    const { hasFaultOrSafetyAlert, diagnosticNotes } = detectedMeta;
+    const hadPriorEdit = Object.hasOwn(quote.review.editedPrices, itemId);
+    const priorEditedPrice = quote.review.editedPrices[itemId];
+    const controller = new AbortController();
+    const { signal } = controller;
+    request.current = controller;
+    setRecheckingItemId(itemId);
+    try {
+      const crop = await cropPageByBox2d(page, box2d);
+      if (signal.aborted) return;
+      const response = await fetch("/api/audit/recheck-item", {
+        method: "POST", headers: jsonHeaders(demoPasscode), signal,
+        body: JSON.stringify({
+          imageDataUrl: crop.dataUrl,
+          vehicleContext: {
+            ...quote.vehicle,
+            vehicleModelHint: quote.vehicle.vehicleModelHint?.trim() || detectedMeta.vehicleModelHint || undefined,
+          },
+          existingItem: { itemId, seq, pageIndex, box2d },
+          diagnosticContext: { hasFaultOrSafetyAlert, diagnosticNotes },
+          siblingItems: quote.result.stage2.auditedItems.filter(row => row.itemId !== itemId)
+            .map(({ rawName, matchedStandardId }) => ({
+              rawName: scrubText(rawName), matchedStandardId: matchedStandardId && scrubText(matchedStandardId, false),
+            })),
+        }),
+      });
+      if (signal.aborted) return;
+      if (!response.ok) {
+        if (response.status === 422) {
+          const error = await response.json().catch(() => null);
+          if (signal.aborted) return;
+          const usage = recheckUsageSchema.safeParse(error?.usage).data;
+          if (usage) setHistory(previous => previous.map(entry => entry.id === auditId
+            ? { ...entry, recheckUsage: addUsage(entry.recheckUsage, usage) } : entry));
+        }
+        const messages: Record<number, string> = {
+          401: "体验口令无效，请返回首页重新输入口令。",
+          422: "框选区域未识别到有效维修项目，请调整框选范围后重试。",
+          429: "重识过于频繁，请稍后重试。",
+          502: "重识服务暂不可用，请稍后重试。",
+          503: "当前未配置审单模型，请稍后重试。",
+        };
+        return showToast(messages[response.status] ?? "重识未完成，请检查框选范围后重试。");
+      }
+      const data = await response.json();
+      if (signal.aborted) return;
+      const lineItem = Stage1LineItemSchema.parse(data.lineItem);
+      const auditedItem = AuditedItemSchema.parse(data.auditedItem);
+      const diagnosticMeta = diagnosticMetaSchema.parse(data.diagnosticMeta);
+      const usage = recheckUsageSchema.parse(data.usage);
+      if (lineItem.id !== itemId || auditedItem.itemId !== itemId || lineItem.pageIndex !== pageIndex ||
+          lineItem.seq !== seq || auditedItem.seq !== seq || lineItem.quotedPrice !== auditedItem.quotedPrice ||
+          lineItem.rawName !== auditedItem.rawName) return showToast("重识结果与原项目不符，请重新框选。");
+
+      // Other rows and review controls remain editable while the models run.
+      setHistory(previous => previous.map(entry => {
+        if (entry.id !== auditId) return entry;
+        const { stage1, stage2 } = entry.result;
+        const detectedMeta = {
+          ...stage1.detectedMeta,
+          hasFaultOrSafetyAlert: stage1.detectedMeta.hasFaultOrSafetyAlert || diagnosticMeta.hasFaultOrSafetyAlert,
+          diagnosticNotes: [...new Set([...(stage1.detectedMeta.diagnosticNotes ?? []), ...diagnosticMeta.diagnosticNotes])],
+        };
+        const auditedItems = applySafetyGuardrails(
+          stage2.auditedItems.map(row => row.itemId === itemId ? auditedItem : row),
+          { ...detectedMeta, hasAbnormalSymptom: entry.vehicle.hasAbnormalSymptom },
+        );
+        const editedPrices = { ...entry.review.editedPrices };
+        if (Object.hasOwn(editedPrices, itemId) === hadPriorEdit && editedPrices[itemId] === priorEditedPrice) {
+          delete editedPrices[itemId];
+        }
+        const checked = { ...entry.review.checked };
+        auditedItems.forEach((row, index) => {
+          if (row.safetyGuardTriggered && !stage2.auditedItems[index].safetyGuardTriggered) delete checked[row.itemId];
+        });
+        const review = { ...entry.review, editedPrices, checked };
+        const result = {
+          ...entry.result,
+          stage1: { ...stage1, detectedMeta, lineItems: stage1.lineItems.map(row => row.id === itemId ? lineItem : row) },
+          stage2: { ...stage2, auditedItems },
+        };
+        const summary = computeAuditSummary(result, review);
+        const { extractedTotal, printedTotal, sumMismatch, netSavingsMin, netSavingsMax } = summary;
+        result.stage2.sumCheck = { extractedTotal, printedTotal, sumMismatch };
+        result.stage2.summary = { ...stage2.summary, totalQuoted: extractedTotal,
+          estimatedSavingsMin: netSavingsMin, estimatedSavingsMax: netSavingsMax };
+        const updated = { ...entry, result, review, recheckUsage: addUsage(entry.recheckUsage, usage) };
+        return { ...updated, recent: recentQuote(updated, summary) };
+      }));
+      showToast(`已重识第 #${seq} 项并更新报价与结论`);
+    } catch {
+      if (!signal.aborted) showToast("重识失败，请检查网络后重试，原报价已保留。");
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setRecheckingItemId(null);
+      }
     }
   }
 
@@ -317,11 +446,6 @@ export function useAuditWorkflow() {
             return;
           case "complete": {
             window.clearTimeout(timer);
-            if (pages.length && !fast && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
-              setScan({ pages, step: 2, fast, stage1: event.result.stage1, auditedItems: event.result.stage2.auditedItems });
-              await new Promise<void>(resolve => window.setTimeout(resolve, 380));
-              if (signal.aborted) return;
-            }
             const entry: Quote = {
               id, pages, detectionUsage, vehicle, result: event.result, noApiKeyFallback,
               review: { checked: {}, editedPrices: {}, symptomActive: vehicle.hasAbnormalSymptom },
@@ -372,12 +496,11 @@ export function useAuditWorkflow() {
   return {
     theme, setTheme, screen, vehicleContext, vehicleConfirmed, saveVehicle, sampleKey, auditId,
     scanStep: scan?.step ?? (quote ? 3 : 1), stage1Preview: scan?.stage1 ?? activeResult?.stage1,
-    scanAuditedItems: scan?.auditedItems,
     shortCircuitReason: scan?.rejection ?? null, scanError: scan?.error, scanPasscodeError: Boolean(scan?.passcodeError), fast: scan?.fast,
     demoPasscode, setDemoPasscode,
     activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle, detectionUsage: quote?.detectionUsage,
     editingLiveReport, isSampleFallback: quote?.noApiKeyFallback ?? false, fallbackMode, suspectItemId: mismatch?.suspectItemId,
-    review, updateReview, summary, recentQuotes, openRecent,
+    review, updateReview, summary, recentQuotes, openRecent, adjustItemBox, recheckItem, recheckingItemId, recheckUsage: quote?.recheckUsage,
     captureOpen, openCapture, closeCapture, pendingPages, detectedVehicle, activeUtility, setActiveUtility, closeUtility,
     shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,

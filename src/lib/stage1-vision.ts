@@ -1,8 +1,36 @@
 import { z } from "zod/v4";
-import { STAGE1_SYSTEM_PROMPT, buildStage1UserPrompt } from "../prompts/stage1.ts";
-import { AuditRequestSchema, Stage1OutputSchema, type AuditRequest, type Stage1Output } from "../types/audit.ts";
+import {
+  STAGE1_OCR_SYSTEM_PROMPT, STAGE1_SYSTEM_PROMPT, buildStage1OcrUserPrompt, buildStage1UserPrompt,
+} from "../prompts/stage1.ts";
+import { AuditRequestSchema, Stage1LineItemSchema, Stage1OutputSchema, type AuditRequest, type Stage1Output } from "../types/audit.ts";
+import {
+  averageConfidence, detectPrivacyFromOcrTokens, hasAliyunOcrConfig, recognizePagesWithOcr, scrubOcrContacts, unionTokenBoxes,
+} from "./ocr-provider.ts";
+import { scrubPiiText } from "./guardrails.ts";
 import { computeSumCheck } from "./pricing.ts";
 import { generateValidated, type GenerateObjectImpl, type ResolvedModel } from "./providers.ts";
+
+// Abort the work, not the SSE stream. Bound the wait even if a provider ignores cancellation.
+export async function beforeDeadline<T>(
+  deadline: number, parent: AbortSignal | undefined, run: (signal: AbortSignal, timeoutMs: number) => Promise<T>,
+) {
+  parent?.throwIfAborted();
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error("审单超时");
+  const timeout = new AbortController();
+  const signal = parent ? AbortSignal.any([parent, timeout.signal]) : timeout.signal;
+  const timer = setTimeout(() => timeout.abort(), remaining);
+  try {
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    const result = await Promise.race([cancelled, run(signal, remaining)]);
+    if (Date.now() >= deadline) throw new Error("审单超时");
+    return result;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export function stripNulls(record: unknown): unknown {
   if (!record || typeof record !== "object" || Array.isArray(record)) return record;
@@ -80,14 +108,19 @@ interface VisionOptions {
   signal?: AbortSignal;
 }
 
-export async function runStage1Vision({
-  images, vehicleContext, model, generateObjectImpl, timeoutMs, signal,
-}: VisionOptions) {
-  const start = Date.now();
+function validatedPages(images: VisionOptions["images"]) {
   const pages = AuditRequestSchema.shape.images.parse(images).sort((a, b) => a.pageIndex - b.pageIndex);
   if (pages.some(image => !validImageUrl(image.dataUrl))) {
     throw new Error("请上传 1 至 3 页有效图片");
   }
+  return pages;
+}
+
+export async function runStage1Vision({
+  images, vehicleContext, model, generateObjectImpl, timeoutMs, signal,
+}: VisionOptions) {
+  const start = Date.now();
+  const pages = validatedPages(images);
   const wireSchema = z.preprocess(raw => normalizeStage1Raw(raw, pages.length), Stage1OutputSchema);
   const { value: stage1, inputTokens, outputTokens, retries } = await generateValidated(model, wireSchema, {
     system: STAGE1_SYSTEM_PROMPT,
@@ -164,4 +197,118 @@ function guardLineBoxGeometry(stage1: Stage1Output): Stage1Output {
   };
 }
 
-export type VisionResult = Awaited<ReturnType<typeof runStage1Vision>>;
+export type OcrImpl = typeof recognizePagesWithOcr;
+type OcrResult = Awaited<ReturnType<OcrImpl>>;
+
+export type VisionResult = Awaited<ReturnType<typeof runStage1Vision>> & {
+  ocrFastPath?: boolean;
+  ocrLatencyMs?: number;
+  ocrCalls?: number;
+  ocrCostRmb?: number;
+};
+
+export const configuredOcr = () => hasAliyunOcrConfig() ? recognizePagesWithOcr : null;
+
+export async function tryOcr(
+  images: AuditRequest["images"], deadline: number, signal?: AbortSignal,
+  ocrImpl: OcrImpl | null = configuredOcr(),
+) {
+  if (!ocrImpl) return;
+  const start = Date.now();
+  let calls = 0, estimatedCostRmb = 0;
+  try {
+    return await beforeDeadline(Math.min(deadline, start + 10_000), signal, (ocrSignal, timeoutMs) =>
+      ocrImpl({
+        images, signal: ocrSignal, timeoutMs,
+        onPageCost(cost) { calls++; estimatedCostRmb += cost; },
+      }));
+  } catch {
+    signal?.throwIfAborted();
+    // The hard deadline can win before allSettled returns, even if a page was already billed.
+    return calls ? { pages: [], complete: false, latencyMs: Date.now() - start, calls, estimatedCostRmb } : undefined;
+  }
+}
+
+export function ocrMetrics(ocr: OcrResult | undefined, ocrFastPath: boolean) {
+  return ocr ? {
+    ocrFastPath, ocrCalls: ocr.calls, ocrLatencyMs: ocr.latencyMs, ocrCostRmb: ocr.estimatedCostRmb,
+  } : {};
+}
+
+function hasUsablePages(ocr: OcrResult, pageCount: number) {
+  return ocr.complete !== false && ocr.pages.length === pageCount && ocr.pages.every(({ pageIndex, tokens }, index) =>
+    pageIndex === index && tokens.length >= 2 && tokens.every(token => token.pageIndex === index) &&
+    averageConfidence(tokens) >= 0.72);
+}
+
+const Stage1OcrGroupingSchema = z.object({
+  ...Stage1OutputSchema.shape,
+  lineItems: z.array(Stage1LineItemSchema.omit({ box2d: true, boxConfidence: true, ocrConfidence: true }).extend({
+    sourceTokenIds: z.array(z.string()).min(1),
+  })),
+}).omit({ privacyBoxes: true });
+
+export async function runStage1WithOcrOrVision({
+  images, vehicleContext, visionModel, textModel, ocrImpl = configuredOcr(), generateObjectImpl, timeoutMs = 30_000, signal,
+}: Omit<VisionOptions, "model"> & {
+  visionModel: ResolvedModel; textModel?: ResolvedModel; ocrImpl?: OcrImpl | null;
+}): Promise<VisionResult> {
+  const start = Date.now(), deadline = start + timeoutMs;
+  const ocr = ocrImpl ? await tryOcr(validatedPages(images), deadline, signal, ocrImpl) : undefined;
+  const tokens = ocr?.pages.flatMap(page => page.tokens) ?? [];
+  const remaining = () => Math.max(0, deadline - Date.now());
+  if (!ocr || tokens.length < 3 || !hasUsablePages(ocr, images.length)) {
+    // Trace failed attempts too, but only charge pages with reported usage.
+    const metrics = ocrImpl && !ocr ? { ocrCalls: images.length, ocrLatencyMs: Date.now() - start } : ocrMetrics(ocr, false);
+    const vision = await runStage1Vision({
+      images, vehicleContext, model: visionModel, generateObjectImpl, timeoutMs: remaining(), signal,
+    });
+    return { ...vision, ...metrics, latencyMs: Date.now() - start, modelId: visionModel.displayModel };
+  }
+
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  const lookup = new Map(scrubbedTokens.map(token => [token.id, token]));
+  const byPage = images.map((_, index) => scrubbedTokens.filter(token => token.pageIndex === index));
+  // Check the model's grouping inside generateValidated so it can correct invalid references on retry.
+  const grouping = Stage1OcrGroupingSchema.superRefine(({ lineItems, detectedMeta }, ctx) => {
+    const pageCount = detectedMeta.pageCount ?? images.length;
+    const ids = new Set<string>(), usedTokens = new Set<string>();
+    lineItems.forEach(({ id, seq, pageIndex, sourceTokenIds }, index) => {
+      const issue = (field: string, message: string) =>
+        ctx.addIssue({ code: "custom", path: ["lineItems", index, field], message });
+      if (ids.has(id)) issue("id", "Line item IDs must be unique");
+      ids.add(id);
+      if (seq !== index + 1) issue("seq", "Line numbers must be contiguous from 1");
+      if (pageIndex >= pageCount) issue("pageIndex", "Page exceeds upload count");
+      for (const tokenId of sourceTokenIds) {
+        if (lookup.get(tokenId)?.pageIndex !== pageIndex || usedTokens.has(tokenId)) {
+          issue("sourceTokenIds", "OCR IDs must be unique and belong to this page");
+          break;
+        }
+        usedTokens.add(tokenId);
+      }
+    });
+  });
+  const schema = z.preprocess(raw => normalizeStage1Raw(raw, images.length), grouping);
+  const model = textModel ?? visionModel;
+  const { value, inputTokens, outputTokens, retries } = await generateValidated(model, schema, {
+    system: STAGE1_OCR_SYSTEM_PROMPT,
+    prompt: buildStage1OcrUserPrompt(byPage, {
+      ...vehicleContext,
+      vehicleModelHint: vehicleContext.vehicleModelHint && scrubPiiText(
+        scrubOcrContacts(vehicleContext.vehicleModelHint), { allowPartNumber: false },
+      ).scrubbed,
+    }),
+  }, generateObjectImpl, remaining(), signal, { maxRetries: 1 });
+  if (value.isValidAutoQuote && !value.lineItems.length) throw new EmptyQuoteError();
+  const stage1 = Stage1OutputSchema.parse({
+    ...value, privacyBoxes,
+    lineItems: value.lineItems.map(({ sourceTokenIds, ...item }) => ({
+      ...item, ...unionTokenBoxes(sourceTokenIds, lookup, item.pageIndex), boxConfidence: 0.96,
+    })),
+  });
+  return {
+    stage1: guardLineBoxGeometry(stage1), latencyMs: Date.now() - start, inputTokens, outputTokens, retries,
+    modelId: model.displayModel, ...ocrMetrics(ocr, true),
+  };
+}

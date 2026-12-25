@@ -1,5 +1,5 @@
 import regulations from "../../data/regulations.json" with { type: "json" };
-import { buildStage2UserPrompt } from "../prompts/stage2.ts";
+import { buildStage2UserPrompt, isOemPartNumber } from "../prompts/stage2.ts";
 import {
   diagnosticClauseAffectsItem, diagnosticClauses, diagnosticNotesAffectItem, isDiagnosticAlert,
   isSafetyCriticalRawName, normalizeSafetyText, SAFETY_CRITICAL_STANDARD_IDS,
@@ -53,8 +53,6 @@ const landline = /(?:联系电话|电话|座机|固话|热线|tel)\s*[:：=-]?\s
 const groupedPhone = /(?<!\d)1\d{2}[-. ]\d{4}[-. ]\d{4}(?!\d)/g;
 const standalonePhone = /(?<!\d)(?:(?:\+|00)?86[\s.-]*)?(?:\(0\d{2,3}\)|0\d{2,3}|400|800)[\s.-]*\d{3,4}[\s.-]*\d{4}(?!\d)/g;
 const mobile = /(?<!\d)(?:(?:\+|00)?86[\s.·_/-]*)?1[\s.·_/-]*[3-9](?:[\s.·_/-]*\d){9}(?!\d)/g;
-const partPrefix = /(?:OEM|零件号|配件号|件号|料号|配件|零件|空滤|机滤|滤芯|滤清器|火花塞|刹车片)\s*[:：#-]?\s*$/i;
-const contactCue = /微信|同号|WX|热线|咨询|联系|拨打|客服|电话|手机|致电|找.+(?:先生|女士)|Tel|Phone/i;
 
 const contactLabel = /(?:(?:车\s*主|客\s*户|驾\s*驶\s*[员人]|联\s*[系络]\s*人|送\s*修\s*人)(?:\s*(?:姓\s*名|名(?:\s*称)?|签\s*[字名]))?|姓\s*名|owner(?:name)?)/i;
 const contactValue = /\([^()\n]{1,24}\)|\p{Script=Han}[\p{Script=Han}·]*(?:\s+\p{Script=Han}(?!\p{Script=Han})){0,3}|\p{Script=Latin}[\p{Script=Latin}.'’ -]*\p{Script=Latin}\d*/u;
@@ -87,10 +85,10 @@ function scrubField(text: string, allowPartNumber: boolean, replacement = mask) 
     .replace(labeledVin, () => redact("vin"))
     .replace(vin, () => redact("vin"));
 
-  const allowOEM = allowPartNumber && !contactCue.test(value);
   // A local landline or a preceding plate can otherwise consume part of a mobile.
+  value = value.replace(/1[3-9]\d\s*\*{3,4}\s*\d{4}/g, () => redact("phone"));
   value = value.replace(mobile, (number, index: number) => {
-    if (allowOEM && /^\d{11}$/.test(number) && partPrefix.test(value.slice(0, index))) return number;
+    if (allowPartNumber && isOemPartNumber(value, number, index)) return number;
     return redact("phone");
   });
   value = value.replace(groupedPhone, () => redact("phone"));

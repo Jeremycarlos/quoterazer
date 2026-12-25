@@ -1,8 +1,9 @@
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SAMPLE_META, SAMPLES, STANDALONE_REBUTTALS } from "../../../data/samples.ts";
+import type { AuditReviewState } from "../../components/DraggableAuditDrawer.tsx";
 import { buildStage2UserPrompt } from "../../prompts/stage2.ts";
 import { isSafetyCriticalRawName, AuditedItemSchema, FinalAuditResultSchema, type AuditedItem, type AuditRequest } from "../../types/audit.ts";
 import {
@@ -17,10 +18,14 @@ import { computeDeterministicConfidence } from "../confidence.ts";
 import { computeSavingsSummary, computeSumCheck, estimateCostRmb } from "../pricing.ts";
 import { createRateLimiter, defaultAuditRateLimiter } from "../rate-limit.ts";
 import * as review from "../audit-review.ts";
+import {
+  detectPrivacyFromOcrTokens, extractVehicleFromOcrTokens, parseAliyunOcrResponse, signAliyunAcs3Request, unionTokenBoxes,
+} from "../ocr-provider.ts";
+import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
   CaptureSheet, computeAuditSummary, CopilotChatSheet, CopyButton, DraggableAuditDrawer, elements, GarageSheet,
-  PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
+  LaserScanTransition, PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
 } from "./react-fixture.ts";
 
 const { buildDynamicRebuttals, buildTeleprompterScript, inferVehicleTierFromModel, teleprompterStatus } = review;
@@ -86,6 +91,49 @@ test("garage typing never pins a partial model tier or blocks late detection and
 
 const page = { id: "p0", pageIndex: 0, dataUrl: "data:image/png;base64,Yg==", width: 100, height: 200,
   sizeBytes: 1, sourceType: "image" as const, userMasked: false };
+
+test("receipt coordinates round-trip between y/x thousandths and percent crops", () => {
+  const crop = prep.box2dToPercentCrop([123, 21, 234, 999]);
+  assert.deepEqual(crop, { x: 2.1, y: 12.3, width: 97.8, height: 11.1 });
+  assert.deepEqual(prep.percentCropToBox2d(crop), [123, 21, 234, 999]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: -10, y: -20, width: 115, height: 34 }), [0, 0, 140, 1000]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: 100, y: 99.99, width: 0, height: 0 }), [999, 999, 1000, 1000]);
+  assert.deepEqual(prep.percentCropToBox2d({ x: 0, y: 0, width: -5, height: 0.01 }), [0, 0, 1, 1]);
+});
+
+function mockCanvas(t: TestContext) {
+  const draws: unknown[][] = [];
+  const jpeg = "data:image/jpeg;base64,Y3JvcA==";
+  Object.assign(globalThis, {
+    Image: class {
+      onload!: () => void;
+      set src(url: string) { this.url = url; this.onload(); }
+      url = "";
+      naturalWidth = 100;
+      naturalHeight = 200;
+    },
+    document: { createElement: () => ({
+      getContext: () => ({ fillRect() {}, drawImage: (...args: unknown[]) => draws.push(args) }),
+      toDataURL: () => jpeg,
+    }) },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "Image");
+  });
+  return { draws, jpeg };
+}
+
+test("box extraction reads the masked page, uses page-local pixels and retains its identity", async t => {
+  const { draws, jpeg } = mockCanvas(t);
+  const masked = { ...page, pageIndex: 1, userMasked: true };
+  const cropped = await prep.cropPageByBox2d(masked, [100, 150, 250, 900]);
+  assert.equal((draws[0][0] as { url: string }).url, masked.dataUrl);
+  assert.deepEqual(draws[0].slice(1), [15, 20, 75, 30, 0, 0, 75, 30]);
+  assert.deepEqual(cropped, { ...masked, dataUrl: jpeg, width: 75, height: 30, sizeBytes: 4 });
+  const partial = await prep.cropPageByBox2d(masked, [99.9, 149.9, 250.1, 900.1]);
+  assert.deepEqual([partial.width, partial.height], [77, 32]);
+});
 
 test("capture shows only photo entry and optional passcode until a page is selected", () => {
   const props = { open: true, onClose() {}, onSubmitPages() {} };
@@ -187,14 +235,82 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   assertReply(chat.current, ev);
 });
 
-test("restoring overlays re-centers the selected receipt row without another spotlight request", t => {
+test("uploaded receipts keep muted low-confidence boxes, one focused crop and one inline action", t => {
+  const stage1 = structuredClone(SAMPLES.corolla.stage1);
+  stage1.lineItems[0].boxConfidence = 0.2;
+  stage1.lineItems[1].pageIndex = 1;
+  const pages = [page, { ...page, id: "p1", pageIndex: 1 }];
+  let spotlightId: string | null = null, rechecked = "";
+  const props = { drawerHeight: 0, stage1, pages, items: computeAuditSummary(SAMPLES.corolla).items,
+    onSpotlight(id: string) { spotlightId = id; }, onRecheckItem(id: string) { rechecked = id; } };
+  const canvas = renderProbe(t, () => SpatialReceiptCanvas({ ...props, spotlightId }));
+  const html = () => renderToStaticMarkup(canvas.current);
+  assert.equal(html().match(/qr-box-muted/g)?.length, 5);
+  assert.doesNotMatch(html(), /ReactCrop|重识此框|叠框|降级/);
+  const box = elements(canvas.current).find(node => node.props["data-pid"] === "c2")!;
+  act(() => box.props.onClick());
+  assert.equal(spotlightId, "c2");
+  canvas.render();
+  const focused = html();
+  assert.equal(focused.match(/qr-box-muted/g)?.length, 4);
+  assert.equal(focused.match(/ReactCrop__crop-selection/g)?.length, 1);
+  assert.match(focused, /data-page="1".*qr-active-crop.*#2/);
+  assert.match(focused, /qr-pii/);
+  const bars = elements(canvas.current).filter(node => node.props.className?.startsWith("receipt-tools"));
+  assert.equal(bars.length, 1);
+  assert.doesNotMatch(bars[0].props.className, /\bflex-wrap\b/);
+  assert.equal(focused.match(/重识此框/g)?.length, 1);
+  clickButton(bars[0], "重识此框");
+  assert.equal(rechecked, "c2");
+  const busy = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, recheckingItemId: "c2", maskPii: false }));
+  assert.match(busy, /disabled=""[^>]*>重识中…/);
+  assert.doesNotMatch(busy, /qr-pii/);
+  const demo = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, fallbackMode: true }));
+  assert.match(demo, /低置信降级演示：识别置信度偏低时，请放大原单人工核对每项金额。/);
+  assert.doesNotMatch(demo, /ReactCrop|重识此框/);
+});
+
+test("crop nudges retain fractional percentages and publish only integer boxes", t => {
+  const adjustments: unknown[] = [];
+  const canvas = renderProbe(t, () => elements(SpatialReceiptCanvas({
+    drawerHeight: 0, pages: [page], stage1: SAMPLES.corolla.stage1, spotlightId: "c2",
+    onAdjustBox: (...args) => adjustments.push(args),
+  })));
+  const crop = () => canvas.current.find(node => node.props.crop)?.props;
+  assert.ok(crop());
+  const percent = { unit: "%", x: 1.0123, y: 30.034, width: 93, height: 4.05 };
+  act(() => crop().onChange({}, percent));
+  assert.deepEqual(crop().crop, percent);
+  assert.deepEqual(adjustments, [["c2", [300, 10, 341, 940]]]);
+});
+
+test("sample paper has neutral keyboard buttons and highlights just the selected row", () => {
+  const paper = renderToStaticMarkup(createElement(SpatialReceiptCanvas, {
+    drawerHeight: 0, sampleKey: "corolla", spotlightId: "c2",
+  }));
+  assert.equal(paper.match(/<button[^>]+class="p-row/g)?.length, 5);
+  assert.equal(paper.match(/spotlight/g)?.length, 1);
+  assert.match(paper, /p-row spotlight" data-pid="c2"/);
+  assert.doesNotMatch(paper, /hl-|p-chip|ReactCrop|重识此框|tabindex="-1"/);
+  const app = renderToStaticMarkup(createElement(QuoteRazorApp));
+  assert.match(app, /\.p-row:focus-visible\s*\{[^}]*outline:/);
+});
+
+test("live scanning shows only the masked page without verdict boxes", () => {
+  const props = { step: 2 as const, pages: [page], stage1: SAMPLES.corolla.stage1, auditedItems: SAMPLES.corolla.stage2.auditedItems };
+  const scan = renderToStaticMarkup(createElement(LaserScanTransition, props));
+  assert.match(scan, /qr-pii/);
+  assert.doesNotMatch(scan, /qr-box|scan-row-mock/);
+});
+
+test("repeated drawer focus re-centers the selected receipt row", t => {
   Object.assign(globalThis, {
     requestAnimationFrame: (callback: () => void) => callback(), cancelAnimationFrame() {},
     ResizeObserver: class { observe() {} disconnect() {} },
   });
-  let scrollTop = 0;
+  let scrollTop = 0, spotlightRequest = 1;
   const canvas = renderProbe(t, () => {
-    const nodes = elements(SpatialReceiptCanvas({ drawerHeight: 0, pages: [page], sampleKey: "corolla", spotlightId: "c2" }));
+    const nodes = elements(SpatialReceiptCanvas({ drawerHeight: 0, sampleKey: "corolla", spotlightId: "c2", spotlightRequest }));
     const row = nodes.find(node => node.props["data-pid"] === "c2");
     Object.assign(window, { getComputedStyle: () => ({ paddingBottom: "0px" }) });
     for (const { props } of nodes) {
@@ -205,16 +321,218 @@ test("restoring overlays re-centers the selected receipt row without another spo
         scrollTo: ({ top }: { top: number }) => { scrollTop = top; },
       } : { style: {}, offsetTop: 200, getBoundingClientRect: () => ({ height: 0 }) };
     }
-    return nodes.find(node => node.props["aria-pressed"] !== undefined)!.props;
   });
   t.after(() => {
     for (const key of ["requestAnimationFrame", "cancelAnimationFrame", "ResizeObserver"]) Reflect.deleteProperty(globalThis, key);
   });
   assert.equal(scrollTop, 110);
-  act(() => canvas.current.onClick());
   scrollTop = 0;
-  act(() => canvas.current.onClick());
+  spotlightRequest++;
+  canvas.render();
   assert.equal(scrollTop, 110);
+});
+
+test("a focused card stays visible if rechecking moves it into the folded keep group", t => {
+  Object.assign(globalThis, { ResizeObserver: class { observe() {} disconnect() {} } });
+  t.after(() => { Reflect.deleteProperty(globalThis, "ResizeObserver"); });
+  const result = structuredClone(SAMPLES.corolla);
+  const props = { result, pages: [page], auditId: "1", theme: "ferrari" as const,
+    onThemeChange() {}, onBack() {}, onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {} };
+  const fold = { open: false, contains: () => result.stage2.auditedItems[1].verdict === "standard_keep" };
+  const card = { dataset: { cid: "c2" } };
+  const report = renderProbe(t, () => {
+    const drawer = DraggableAuditDrawer(props);
+    const nodes = elements(drawer.type(drawer.props));
+    nodes.find(node => node.props.className === "normal-fold")!.props.ref.current = fold;
+    nodes.find(node => node.props.className === "drawer-scroll")!.props.ref.current = {
+      querySelectorAll: () => [card], clientHeight: 0,
+    };
+    return nodes;
+  });
+  act(() => report.current.find(node => node.props.item?.itemId === "c2")!.props.onFocusItem());
+  assert.equal(report.current.find(node => node.type === SpatialReceiptCanvas)?.props.spotlightId, "c2");
+  result.stage2.auditedItems = result.stage2.auditedItems.map(item => item.itemId === "c2"
+    ? { ...item, verdict: "standard_keep", defaultCheckedToCut: false } : item);
+  report.render();
+  assert.equal(fold.open, true);
+});
+
+test("adjusting a live box keeps the drawer mounted and rechecks only that masked page on demand", async t => {
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const drawer = () => props(DraggableAuditDrawer);
+  const { draws, jpeg } = mockCanvas(t);
+  const result = structuredClone(SAMPLES.corolla);
+  result.isSampleFallback = false;
+  result.stage1.detectedMeta.pageCount = 2;
+  result.stage1.detectedMeta.diagnosticNotes = ["原单备注"];
+  result.stage1.lineItems[1].pageIndex = 1;
+  const masked = { ...page, id: "masked", pageIndex: 1, userMasked: true, dataUrl: "data:image/jpeg;base64,YQ==" };
+  const box2d = [100, 150, 250, 900];
+  const updated = { rawName: "刹车片", quotedPrice: 300 };
+  const calls: RequestInit[] = [];
+  let status = 200;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({});
+    if (url === "/api/audit") return new Response("data: " + JSON.stringify({ type: "complete", result }) + "\n\n");
+    assert.equal(url, "/api/audit/recheck-item");
+    calls.push(init);
+    if (!status) throw new Error("offline");
+    if (status === 422) return Response.json({
+      code: "ITEM_NOT_FOUND", usage: { calls: 1, inputTokens: 80, outputTokens: 10, estimatedCostRmb: 0.001 },
+    }, { status });
+    if (status !== 200) return Response.json({}, { status });
+    return Response.json({
+      lineItem: { ...result.stage1.lineItems[1], ...updated, box2d, boxConfidence: 1 },
+      auditedItem: { ...result.stage2.auditedItems[1], ...updated, matchedStandardId: "brake_pads",
+        verdict: "verify_evidence", safetyGuardTriggered: true, isSafetyRelated: true, defaultCheckedToCut: false,
+        fairPriceMin: 200, fairPriceMax: 450, plainReason: "请核实厚度" },
+      diagnosticMeta: { hasFaultOrSafetyAlert: false, diagnosticNotes: ["原单备注"] },
+      usage: { calls: 2, inputTokens: 100, outputTokens: 20, estimatedCostRmb: 0.003 },
+    });
+  });
+  act(() => props(CaptureSheet).onDemoPasscodeChange("体验 + 1"));
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page, masked]); });
+  await act(async () => { props(GarageSheet).onSave(vehicle); });
+  const first = DraggableAuditDrawer(drawer());
+  const edits = { ...drawer().review, checked: { c3: false }, editedPrices: { c2: 12, c3: 410 } };
+  act(() => drawer().onReviewChange(edits, computeAuditSummary(drawer().result, edits)));
+  act(() => drawer().onAdjustBox("c2", box2d));
+  assert.equal(DraggableAuditDrawer(drawer()).key, first.key);
+  assert.deepEqual(drawer().result.stage1.lineItems[1], { ...result.stage1.lineItems[1], box2d, boxConfidence: 1 });
+  assert.equal(calls.length, 0);
+  assert.equal(draws.length, 0);
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.equal(calls.length, 1);
+  assert.equal((draws[0][0] as { url: string }).url, masked.dataUrl);
+  assert.equal(new Headers(calls[0].headers).get("x-demo-passcode"), encodeURIComponent("体验 + 1"));
+  assert.deepEqual(JSON.parse(String(calls[0].body)), {
+    imageDataUrl: jpeg, vehicleContext: { ...vehicle, vehicleModelHint: "丰田卡罗拉 1.2T" },
+    existingItem: { itemId: "c2", seq: 2, pageIndex: 1, box2d },
+    diagnosticContext: { diagnosticNotes: ["原单备注"] },
+    siblingItems: result.stage2.auditedItems.filter(item => item.itemId !== "c2")
+      .map(({ rawName, matchedStandardId }) => ({ rawName: rawName.normalize("NFKC"), matchedStandardId })),
+  });
+  const { stage1, stage2 } = drawer().result;
+  assert.equal(stage1.lineItems[1].rawName, "刹车片");
+  assert.match(stage2.auditedItems[1].symptomReason, /刹车片.*厚度/);
+  assert.deepEqual(stage2.auditedItems[2], result.stage2.auditedItems[2]);
+  assert.deepEqual(drawer().review, { ...edits, editedPrices: { c3: 410 } });
+  assert.deepEqual(stage2.sumCheck, { extractedTotal: 1630, printedTotal: 1860, sumMismatch: true });
+  assert.deepEqual([stage2.summary.totalQuoted, stage2.summary.estimatedSavingsMin, stage2.summary.estimatedSavingsMax],
+    [1630, 390, 415]);
+  assert.equal(props(CopilotChatSheet).summary.items[1].price, 300);
+  assert.equal(app.current[0].props.toast.message, "已重识第 #2 项并更新报价与结论");
+  const telemetry = renderToStaticMarkup(createElement(PmTelemetrySheet, { ...props(PmTelemetrySheet), open: true }));
+  assert.match(telemetry, /¥0\.039 \/ 单/);
+  assert.match(telemetry, /3,520 in \/ 1,700 out/);
+  assert.doesNotMatch(telemetry, /车况预识别/);
+  const symptoms = { ...drawer().review, symptomActive: true };
+  act(() => drawer().onReviewChange(symptoms, computeAuditSummary(drawer().result, symptoms)));
+  for (const [code, message] of [[422, /调整框选范围/], [401, /口令/], [429, /频繁/], [502, /稍后重试/], [0, /网络/]] as const) {
+    status = code;
+    await act(async () => { await drawer().onRecheckItem("c2"); });
+    assert.equal(drawer().result.stage2, stage2);
+    assert.deepEqual(props(PmTelemetrySheet).recheckUsage,
+      { calls: 3, inputTokens: 180, outputTokens: 30, estimatedCostRmb: 0.004 });
+    assert.match(app.current[0].props.toast.message, message);
+    assert.equal(drawer().recheckingItemId, null);
+  }
+  status = 200;
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.equal(JSON.parse(String(calls[1].body)).vehicleContext.hasAbnormalSymptom, false);
+  assert.equal(drawer().result.stage2.summary.estimatedSavingsMax, 0);
+  assert.equal(props(CopilotChatSheet).summary.checked.length, 0);
+  assert.equal(props(PmTelemetrySheet).recheckUsage.calls, 5);
+  act(() => app.current[0].props.onStageAction("sum-mismatch"));
+  assert.equal(drawer().onRecheckItem, undefined);
+  act(() => drawer().onBack());
+  const recent = app.current.find(node => node.props.onOpenRecent)!.props.recentQuotes[0];
+  assert.match(recent.subtitle, /1,630/);
+  assert.equal(recent.storeSavings, 0);
+});
+
+async function openLiveRecheck(t: TestContext) {
+  const app = renderProbe(t, () => elements(QuoteRazorApp({})));
+  const props = (type: unknown) => app.current.find(node => node.type === type)!.props;
+  const drawer = () => props(DraggableAuditDrawer);
+  mockCanvas(t);
+  const result = structuredClone(SAMPLES.corolla);
+  result.isSampleFallback = false;
+  result.stage1.detectedMeta.diagnosticNotes = ["发动机正常"];
+  result.stage1.lineItems[2].rawName = result.stage2.auditedItems[2].rawName = "节气门清洗 13800138000";
+  const response = Promise.withResolvers<Response>();
+  let requestBody = "";
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (url === "/api/audit/detect-vehicle") return Response.json({});
+    if (url === "/api/audit") return new Response("data: " + JSON.stringify({ type: "complete", result }) + "\n\n");
+    assert.equal(url, "/api/audit/recheck-item");
+    requestBody = String(init.body);
+    return response.promise;
+  });
+  await act(async () => { await props(CaptureSheet).onSubmitPages([page]); });
+  await act(async () => { props(GarageSheet).onSave({ ...vehicle, vehicleModelHint: "  " }); });
+  const row = { rawName: "空调杀菌", quotedPrice: 200 };
+  const reply = {
+    lineItem: { ...result.stage1.lineItems[1], ...row },
+    auditedItem: { ...result.stage2.auditedItems[1], ...row, matchedStandardId: undefined },
+    diagnosticMeta: { hasFaultOrSafetyAlert: false, diagnosticNotes: ["发动机正常"] },
+    usage: { calls: 2, inputTokens: 100, outputTokens: 20, estimatedCostRmb: 0.003 },
+  };
+  const changeReview = (patch: Partial<AuditReviewState>) => {
+    const next = { ...drawer().review, ...patch };
+    act(() => drawer().onReviewChange(next, computeAuditSummary(drawer().result, next)));
+  };
+  return { drawer, changeReview, response, reply, request: () => JSON.parse(requestBody),
+    summary: () => props(CopilotChatSheet).summary };
+}
+
+test("recheck sends scrubbed siblings and a crop alert unchecks only the newly guarded sibling", async t => {
+  const { drawer, changeReview, response, reply, request, summary } = await openLiveRecheck(t);
+  changeReview({ checked: { c3: true, c4: true } });
+  response.resolve(Response.json({ ...reply,
+    diagnosticMeta: { hasFaultOrSafetyAlert: true, diagnosticNotes: ["发动机正常", "节气门损坏"] },
+  }));
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  const { stage1, stage2 } = drawer().result;
+  assert.equal(stage1.detectedMeta.hasFaultOrSafetyAlert, true);
+  assert.deepEqual(stage1.detectedMeta.diagnosticNotes, ["发动机正常", "节气门损坏"]);
+  assert.equal(stage2.auditedItems[1].verdict, "suggest_cut");
+  assert.equal(stage2.auditedItems[2].verdict, "verify_evidence");
+  assert.equal(stage2.auditedItems[2].safetyGuardTriggered, true);
+  assert.deepEqual(drawer().review.checked, { c4: true });
+  assert.equal(summary().items[2].checked, false);
+  assert.equal(summary().storeSavings, 640);
+  assert.deepEqual(request().siblingItems?.[1], { rawName: "节气门清洗", matchedStandardId: "throttle_clean" });
+  assert.doesNotMatch(JSON.stringify(request()), /13800138000/);
+  FinalAuditResultSchema.parse(drawer().result);
+});
+
+test("recheck keeps the detected model and the baseline verdict under a temporary symptom toggle", async t => {
+  const { drawer, changeReview, response, reply, request, summary } = await openLiveRecheck(t);
+  changeReview({ symptomActive: true });
+  response.resolve(Response.json(reply));
+  await act(async () => { await drawer().onRecheckItem("c2"); });
+  assert.deepEqual(request().vehicleContext, { ...vehicle, vehicleModelHint: "丰田卡罗拉 1.2T" });
+  assert.equal(summary().items[1].verdict, "verify_evidence");
+  changeReview({ symptomActive: false });
+  assert.equal(summary().items[1].verdict, "suggest_cut");
+  assert.equal(summary().items[1].checked, true);
+  assert.equal(summary().items[2].verdict, "suggest_cut");
+});
+
+test("recheck preserves a manual price correction made while the request is in flight", async t => {
+  const { drawer, changeReview, response, reply, summary } = await openLiveRecheck(t);
+  changeReview({ editedPrices: { c2: 12 } });
+  let pending: Promise<void>;
+  await act(async () => { pending = drawer().onRecheckItem("c2"); });
+  assert.equal(drawer().recheckingItemId, "c2");
+  changeReview({ editedPrices: { c2: 235 } });
+  await act(async () => { response.resolve(Response.json(reply)); await pending; });
+  assert.equal(drawer().result.stage2.auditedItems[1].quotedPrice, 200);
+  assert.equal(drawer().review.editedPrices.c2, 235);
+  assert.equal(summary().items[1].price, 235);
+  assert.equal(drawer().result.stage2.sumCheck.extractedTotal, 1575);
 });
 
 test("garage edits rerun only live reports and preserve pages, detection usage and active symptoms", async t => {
@@ -257,6 +575,7 @@ test("garage edits rerun only live reports and preserve pages, detection usage a
   assert.deepEqual(props(GarageSheet).vehicleContext, locked);
 
   await act(async () => { await app.current[0].props.onSampleChange("bmw"); });
+  assert.equal(props(DraggableAuditDrawer).onRecheckItem, undefined);
   act(() => props(DraggableAuditDrawer).onEditVehicle());
   assert.deepEqual(props(GarageSheet).vehicleContext, SAMPLE_META.bmw.vehicleContext);
   assert.doesNotMatch(garage(), /重新审单/);
@@ -1251,4 +1570,265 @@ test("real 4S carbon and fuel cleaning keywords match targeted services without 
   assert.equal(matchBenchmarkItem("干冰+机舱清洗 4缸（Q3活动/集采）", "luxury_bba", "package").standardId, "engine_carbon_clean");
   assert.equal(matchBenchmarkItem("燃油系统养护（集采）(YH2)：1600元", "luxury_bba", "package").standardId, "engine_carbon_clean");
   assert.equal(matchBenchmarkItem("干冰清洗底盘防锈套餐", "mainstream_ice", "package").matched, false);
+});
+
+test("ACS3 signs binary bytes and the sorted RFC 3986 query with a fixed timestamp and nonce", () => {
+  const { headers, canonicalQuery } = signAliyunAcs3Request({
+    host: "ocr-api.cn-hangzhou.aliyuncs.com", accessKeyId: "test-id", accessKeySecret: "test-secret",
+    body: Buffer.from([255, 0, 128, 10]), query: { Z: "!'()*~", A: "车 +/" },
+    date: new Date("2026-01-02T03:04:05.654Z"), nonce: "test-nonce",
+  });
+  assert.equal(canonicalQuery, "A=%E8%BD%A6%20%2B%2F&Z=%21%27%28%29%2A~");
+  assert.equal(headers["x-acs-date"], "2026-01-02T03:04:05Z");
+  assert.equal(headers["x-acs-content-sha256"], "2f2e272d087efb57e3a8964f71e382d401c15c42b7a3daf3655a0861ef1754f9");
+  assert.equal(headers["x-acs-action"], "RecognizeGeneral");
+  assert.equal(headers.Authorization, "ACS3-HMAC-SHA256 Credential=test-id," +
+    "SignedHeaders=content-type;host;x-acs-action;x-acs-content-sha256;x-acs-date;x-acs-signature-nonce;x-acs-version," +
+    "Signature=42b5cb00c34da368b8b8d9ee7e46414006765dca9a20a3642d2d3184bb7e1fd2");
+});
+
+test("Aliyun OCR orders skewed polygon rows, clips bounds and ignores blank words", () => {
+  const data = { orgWidth: 2000, orgHeight: 1000, prism_wordsInfo: [
+    { word: "末尾", x: 2000, y: 999, width: 1, height: 7, prob: -1 },
+    { word: "右", x: 0, y: 0, width: 1, height: 1, prob: 93,
+      pos: [{ x: 810, y: 100 }, { x: 999, y: 98 }, { x: 1000, y: 121 }, { x: 800, y: 119 }] },
+    { word: " 左 ", x: -4, y: 103, width: 204, height: 20, prob: 102 },
+    { word: "  " }, { word: "第二行", x: 40, y: 130, width: 80, height: 25 },
+  ] };
+  const page = parseAliyunOcrResponse({ RequestId: "req", Data: JSON.stringify(data) }, 0);
+  assert.deepEqual(page.tokens, [
+    { id: "p0_0", pageIndex: 0, text: "左", box2d: [103, 0, 123, 100], confidence: 1, rowIndex: 0 },
+    { id: "p0_1", pageIndex: 0, text: "右", box2d: [98, 400, 121, 500], confidence: 0.93, rowIndex: 0 },
+    { id: "p0_2", pageIndex: 0, text: "第二行", box2d: [130, 20, 155, 60], confidence: 0.85, rowIndex: 1 },
+    { id: "p0_3", pageIndex: 0, text: "末尾", box2d: [999, 999, 1000, 1000], confidence: 0, rowIndex: 2 },
+  ]);
+  assert.equal(parseAliyunOcrResponse({ Data: data }, 1).tokens[0].id, "p1_0");
+  assert.throws(() => parseAliyunOcrResponse({ Data: { prism_wordsInfo: [] } }, 0));
+});
+
+test("Aliyun OCR keeps all 13 tilted repair rows in order without chaining into the next row", () => {
+  const rows = Array.from({ length: 13 }, (_, i) => [String(i + 1), "项目" + (i + 1), String(60 + i)]);
+  // Each row tilts up to the right by 8 units. Successive right edges are 10 units apart.
+  const words = rows.flatMap((row, i) => row.map((word, j) => ({
+    word, x: 20 + j * 400, y: 300 + i * 10 - j * 4, width: 100, height: 20,
+  })));
+  const { tokens } = parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo: words.reverse() } });
+  assert.deepEqual(tokens.map(t => t.text), rows.flat());
+});
+
+function receiptRows(rows: string[][], pageIndex = 0) {
+  return parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo:
+    rows.flatMap((row, i) => row.map((word, j) => ({
+      word, x: 200 * j, y: 30 * i, width: 160, height: 20, prob: j ? 80 : 100,
+    }))),
+  } }, pageIndex).tokens;
+}
+
+test("OCR masks only the personal tokens in BMW and Red Flag headers, padding each box on its own page", () => {
+  const tokens = [
+    ...receiptRows([
+      ["辛战锋 先生", "135****6855", "京AJD172", "LBV31DU05RSF46855"],
+      ["服务顾问", "徐建豪", "我的移动电话:18612572015"], ["客户名称", "一般客户"], ["客户名称: 公司"],
+    ]),
+    ...receiptRows([
+      ["客户名称: 苏强强", "苏ECE0882", "LFPHC7CD5S2C19998", "17796253997"],
+      ["沪A·69K2E", "010-88886666", "服务顾问: 徐建豪"], ["车主"], ["车门喷漆"],
+    ], 1),
+  ];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.deepEqual(privacyBoxes.map(b => b.type), [
+    "name", "phone", "plate", "vin", "name", "phone", "name", "plate", "vin", "phone", "plate", "phone", "name",
+  ]);
+  assert.deepEqual(privacyBoxes[0], { type: "name", pageIndex: 0, box2d: [0, 0, 24, 164] });
+  assert.deepEqual(privacyBoxes[4], { type: "name", pageIndex: 0, box2d: [26, 196, 54, 364] });
+  assert.deepEqual(privacyBoxes[8], { type: "vin", pageIndex: 1, box2d: [0, 396, 24, 564] });
+  const text = scrubbedTokens.map(t => t.text).join(" ");
+  assert.doesNotMatch(text, /辛战锋|135|京A|LBV|徐建豪|186|苏强强|苏E|LFP|177|沪A|8888/);
+  assert.match(text, /一般客户/);
+  assert.match(text, /车门喷漆/);
+  assert.equal(scrubbedTokens[0].text, "[已脱敏]");
+  assert.equal(tokens[0].text, "辛战锋 先生");
+});
+
+test("same-row labels mask short or damaged identifiers, split salutations and masked mobiles", () => {
+  const tokens = receiptRows([
+    ["车牌号码：", "A12345", "底盘号", "LBV31DU05"], ["传真", "86781234", "经办人", "吴敏"],
+    ["主修人:张三", "赵丽", "女士", "139***1234"], ["联系人", "公司"],
+  ]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.deepEqual(privacyBoxes.map(b => b.type), ["plate", "vin", "phone", "name", "name", "name", "phone"]);
+  assert.doesNotMatch(JSON.stringify(scrubbedTokens), /12345|LBV|8678|吴敏|张三|赵丽|139/);
+});
+
+test("Red Flag repair headers beside 主修人 stay visible while a staff name is masked", () => {
+  const headers = ["工时费", "主修人", "备注"];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([headers, ["经办人：", "颜从彪"]]));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), [...headers, "经办人：", "[已脱敏]"]);
+  assert.deepEqual(privacyBoxes, [{ type: "name", pageIndex: 0, box2d: [26, 196, 54, 364] }]);
+});
+
+test("4S six-row and three-row groups use only unique, same-page token boxes and confidence", () => {
+  const tokens = receiptRows(Array.from({ length: 9 }, (_, i) => [String(i), "项目", "金额"]));
+  const map = new Map([...tokens, ...receiptRows([["跨页"]], 1)].map(t => [t.id, t]));
+  const first = unionTokenBoxes(["p0_0", "p0_0", "p0_17", "missing"], map, 0);
+  assert.deepEqual(first, { box2d: [0, 0, 172, 562], ocrConfidence: 0.9 });
+  assert.deepEqual(unionTokenBoxes(["p1_0", "p0_18", "p0_26"], map, 0),
+    { box2d: [178, 0, 262, 562], ocrConfidence: 0.9 });
+  assert.equal(unionTokenBoxes(["missing", "p1_0"], map, 0), null);
+});
+
+test("vehicle detection reads adjacent model, mileage and rounded age without leaking owner information", () => {
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["车型描述", "BMW X3 xDrive30i", "辛战锋 先生"], ["40,641 km"],
+    ["保修起始日", "2023/12/02", "进厂时间: 2025-10-11 09:20"],
+  ])), { vehicleModelHint: "BMW X3 xDrive30i", mileageKm: 40641, vehicleAgeYears: 2, vehicleTier: "luxury_bba" });
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([["品牌车型：红旗 EQM5", "车身颜色", "白色"]])),
+    { vehicleModelHint: "红旗 EQM5", vehicleTier: "new_energy_ev" });
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([["车型", "张先生"]])), {});
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["车型:辛战锋 先生"], ["进厂里程 20410"], ["购车日期:2020年1月1日", "出单日期:2023年2月1日"],
+  ])), { mileageKm: 20410, vehicleAgeYears: 3 });
+});
+
+test("BMW vehicle details come from the cells below the 4S column headers", () => {
+  const rows = [
+    ["车牌号", "底盘号", "车型描述", "车型", "保修起始日", "进厂时间", "里程数"],
+    ["京AJD172", "LBV31DU05RSF46855", "BMW X3 xDrive30i", "G08GF", "2024/09/26", "2026/08/28 08:48", "40,641 km"],
+  ];
+  const words = rows.flatMap((row, i) => row.map((word, j) => ({
+    word, x: j * 140 + 5 * i, y: 100 + i * 30, width: i ? 130 : 80, height: 18,
+  })));
+  const { tokens } = parseAliyunOcrResponse({ Data: { width: 1000, height: 1000, prism_wordsInfo: words } });
+  assert.deepEqual(extractVehicleFromOcrTokens(tokens), {
+    vehicleModelHint: "BMW X3 xDrive30i", mileageKm: 40641, vehicleAgeYears: 2, vehicleTier: "luxury_bba",
+  });
+});
+
+test("vehicle columns exclude other headers and read unitless mileage only in the same column and page", () => {
+  assert.deepEqual(extractVehicleFromOcrTokens(receiptRows([
+    ["品牌车型", "里程数", "备注"], ["红旗 EQM5", "20410", "其他"],
+  ])), { vehicleModelHint: "红旗 EQM5", vehicleTier: "new_energy_ev", mileageKm: 20410 });
+  assert.deepEqual(extractVehicleFromOcrTokens([
+    ...receiptRows([["车型描述", "车型", "单号"], [], [], ["远处文字"]]),
+    ...receiptRows([[], ["跨页文字"]], 1),
+  ]), {});
+});
+
+test("OCR covers split identifiers, inline short fields and the name in an adjacent contact token", () => {
+  const tokens = receiptRows([
+    ["车架号", "LBV31DU05", "RSF46855"], ["京A", "JD172"], ["135", "****", "6855"],
+    ["服务顾问", "徐建豪 18612572015"], ["传真:86781234", "车牌号: A12345", "车架号: 7HC34812"],
+    ["机油", "480", "2", "960"],
+  ]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(tokens);
+  assert.doesNotMatch(scrubbedTokens.map(t => t.text).join(" "), /LBV31|RSF|京A|JD172|135|6855|徐建豪|186125|8678|A123|7HC/);
+  assert.deepEqual(privacyBoxes.slice(0, 4).map(b => b.type), ["vin", "vin", "plate", "plate"]);
+  assert.deepEqual(scrubbedTokens.slice(-4).map(t => t.text), ["机油", "480", "2", "960"]);
+});
+
+test("OCR separates every contact label from the model and boxes only the adjacent name", () => {
+  for (const label of ["客户姓名", "客户名称", "客户", "车主姓名", "车主", "送修人", "驾驶员", "驾驶人",
+    "联系人", "联络人", "经办人", "服务顾问", "主修人", "姓名", "owner", "OWNER："]) {
+    const tokens = receiptRows([["车型", "丰田", label, "张三"]]);
+    const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(tokens);
+    assert.deepEqual(scrubbedTokens.map(t => t.text), ["车型", "丰田", label, "[已脱敏]"], label);
+    assert.deepEqual(privacyBoxes, [{ type: "name", pageIndex: 0, box2d: [0, 596, 24, 764] }], label);
+    assert.equal(extractVehicleFromOcrTokens(tokens).vehicleModelHint, "丰田", label);
+  }
+  const { scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([["owner", "Alice Chen"], ["送修人", "李 四"]]));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), ["owner", "[已脱敏]", "送修人", "[已脱敏]"]);
+});
+
+test("OCR covers every fragment of inline-labeled split phones, VINs and plates", () => {
+  for (const [type, words] of [
+    ["phone", ["电话:13", "8001", "38000"]], ["phone", ["手机138", "00138000"]],
+    ["phone", ["手机号：13", "-", "8001", "38000"]],
+    ["phone", ["移动电话：138", "00138000"]], ["phone", ["联系电话 # 13", "800138000"]],
+    ["phone", ["传真=138", "00138000"]], ["vin", ["VIN: L", "SVAB4187C2181234"]],
+    ["vin", ["底盘号-LSV", "AB4187C2181234"]], ["vin", ["车架号:LSV", "AB4187C2181234"]],
+    ["plate", ["车牌:京A", "JD172"]], ["plate", ["车牌号：京", "AJD172"]], ["plate", ["牌号京A", "JD172"]],
+    ["plate", ["车牌号:京A", "D1234", "5"]],
+  ] as const) {
+    const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows([[...words, "机油"]], 1));
+    assert.deepEqual(scrubbedTokens.map(t => t.text), [...words.map(() => "[已脱敏]"), "机油"], words[0]);
+    assert.deepEqual(privacyBoxes, words.map((_, i) => ({
+      type, pageIndex: 1, box2d: [0, Math.max(0, 200 * i - 4), 24, 200 * i + 164],
+    })), words[0]);
+  }
+});
+
+test("OCR keeps inline and adjacent owner complaints, safety parts and symptoms intact", () => {
+  const symptoms = ["轮胎鼓包", "制动渗油", "异响", "抖动", "故障码", "刹车异响", "发动机", "车门喷漆",
+    "安全气囊", "爆胎", "卡钳", "失火", "漏油", "火花塞", "变速箱", "ABS报警", "安全气囊故障", "横拉杆断裂"];
+  const rows = [["车主反映：异响/抖动/故障码/刹车异响"],
+    ...symptoms.map(term => ["车主：" + term, "车主：", term])];
+  const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows(rows));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), rows.flat());
+  assert.deepEqual(privacyBoxes, []);
+});
+
+test("OCR removes names joined to owner complaints while preserving the complaint", () => {
+  const mixed = detectPrivacyFromOcrTokens(receiptRows([
+    ["车主：张三刹车异响"], ["车主", "李四 轮胎鼓包"], ["车主：张三异响"], ["客户", "张三轮胎鼓包"], ["车主：张三卡钳"],
+  ]));
+  assert.deepEqual(mixed.scrubbedTokens.map(t => t.text),
+    ["[已脱敏]刹车异响", "车主", "[已脱敏] 轮胎鼓包", "[已脱敏]异响", "客户", "[已脱敏]轮胎鼓包", "[已脱敏]卡钳"]);
+  assert.deepEqual(mixed.privacyBoxes.map(b => b.type), ["name", "name", "name", "name", "name"]);
+});
+
+test("OCR retains labeled OEM numbers only outside contact fields", () => {
+  const { scrubbedTokens, privacyBoxes } = detectPrivacyFromOcrTokens(receiptRows([
+    ["宝马 空滤 13717590597"], ["联系电话 空滤 13717590597"], ["车主", "空滤 13717590597"], ["13717590597"],
+  ]));
+  assert.equal(scrubbedTokens[0].text, "宝马 空滤 13717590597");
+  assert.doesNotMatch(JSON.stringify(scrubbedTokens.slice(1)), /13717590597/);
+  assert.deepEqual(privacyBoxes.map(box => box.type), ["phone", "phone", "phone"]);
+});
+
+test("BMW letter-prefixed OEM codes survive OCR and the Stage 2 privacy check", () => {
+  const codes = ["B13718577171", "B16127451424", "A13800138000"];
+  const rows = codes.flatMap(code => [[code], ["零件", code]]);
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows(rows));
+  assert.deepEqual(privacyBoxes, []);
+  assert.deepEqual(scrubbedTokens.map(t => t.text), rows.flat());
+  for (const rawName of codes) {
+    assert.equal(scrubPiiText(rawName).scrubbed, rawName);
+    assert.doesNotThrow(() => buildStage2UserPrompt({ ...promptBase, lineItems: [{ ...line, rawName }] }));
+  }
+});
+
+test("only a same-row part tag exempts bare OEM digits, never contact numbers", () => {
+  const parts = ["零件", "配件", "项目号", "编号", "物料号"].map(tag => [tag, "13718577171"]);
+  const phones = ["电话13800138000", "Tel13800138000", "phone13800138000", "wx13800138000", "18612572015", "135****6855"];
+  const { privacyBoxes, scrubbedTokens } = detectPrivacyFromOcrTokens(receiptRows([
+    ...parts, ["零件"], ...phones.map(number => [number]),
+  ]));
+  assert.deepEqual(privacyBoxes.map(box => box.type), phones.map(() => "phone"));
+  assert.deepEqual(scrubbedTokens.map(t => t.text), [...parts.flat(), "零件", ...phones.map(() => "[已脱敏]")]);
+  for (const value of phones) assert.doesNotMatch(scrubPiiText(value).scrubbed, /\d/);
+});
+
+test("OCR prioritizes current mileage over maintenance intervals and scales 万公里", () => {
+  const mileage = (...rows: string[][]) => extractVehicleFromOcrTokens(receiptRows(rows)).mileageKm;
+  for (const label of ["进厂里程", "行驶里程", "当前里程", "表显里程", "里程数", "公里数", "里程"]) {
+    assert.equal(mileage(["下次保养里程 80,000 km"], [label, "4.2万公里"]), 42000, label);
+  }
+  assert.equal(mileage(["4.2万 km"]), 42000);
+  assert.equal(mileage(["车型", "丰田", "车龄 2 年", "4.2万公里"]), 42000);
+  assert.equal(mileage(["40,641 km"], ["80,000 km"]), undefined);
+  assert.equal(mileage(["行驶里程：3万公里"]), 30000);
+  assert.equal(mileage(["每5000公里保养一次"], ["40,641 km"]), 40641);
+  assert.equal(mileage(["建议里程 10000", "当前里程", "40,641 km"]), 40641);
+  for (const phrase of ["下次保养里程 80,000 km", "每5000公里保养一次", "保养里程：3万公里",
+    "建议 5000 公里", "间隔里程 5000", "下次 里程 5000", "5000公里保养一次"]) {
+    assert.equal(mileage([phrase]), undefined, phrase);
+  }
+});
+
+test("OCR uses fractional printed vehicle age before date-derived age", () => {
+  const vehicle = extractVehicleFromOcrTokens(receiptRows([
+    ["车型", "丰田", "车龄：", "1.5 年"], ["保修起始日 2020-01-01", "进厂时间 2025-01-01"],
+  ]));
+  assert.equal(vehicle.vehicleAgeYears, 1.5);
+  assert.equal(vehicle.vehicleModelHint, "丰田");
 });

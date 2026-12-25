@@ -13,19 +13,25 @@ import { STAGE1_SYSTEM_PROMPT } from "../../prompts/stage1.ts";
 import { DetectedVehicleSchema } from "../audit-review.ts";
 import { generateValidated, hasConfiguredModelKeys, resolveStage1Model, resolveStage2Model, type ResolvedModel } from "../providers.ts";
 import { scrubText, searchMaintenancePrice } from "../search-tool.ts";
-import { runStage1Vision } from "../stage1-vision.ts";
-import { createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, type AuditDeps } from "../stage2-audit.ts";
+import { hasAliyunOcrConfig, parseAliyunOcrResponse, recognizePagesWithOcr } from "../ocr-provider.ts";
+import { runStage1Vision, runStage1WithOcrOrVision } from "../stage1-vision.ts";
+import {
+  createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, handleRecheckItemRequest, type AuditDeps,
+} from "../stage2-audit.ts";
 
 const env = process.env;
 beforeEach(() => {
   process.env = { ...env };
   delete process.env.QUOTERAZOR_DEMO_PASSCODE;
+  for (const key of Object.keys(process.env)) {
+    if (/^(ALIYUN_OCR_|ALIBABA_CLOUD_ACCESS_KEY_)/.test(key)) delete process.env[key];
+  }
 });
 afterEach(() => { process.env = env; });
 function isolatedEnv(settings: Record<string, string> = {}) {
   process.env = { ...env };
   for (const name of Object.keys(process.env)) {
-    if (/^QUOTERAZOR_|_(?:API_KEY|BASE_URL)$/.test(name)) delete process.env[name];
+    if (/^(?:QUOTERAZOR_|ALIYUN_OCR_|ALIBABA_CLOUD_ACCESS_KEY_)|_(?:API_KEY|BASE_URL)$/.test(name)) delete process.env[name];
   }
   Object.assign(process.env, settings);
 }
@@ -167,6 +173,210 @@ test("vehicle detection uses a separate ten-request IP window without spending t
   assert.equal(limited.status, 429);
   assert.ok(Number(limited.headers.get("Retry-After")) > 0);
   assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
+});
+
+const recheckBody = {
+  imageDataUrl: image.dataUrl, vehicleContext: body.vehicleContext,
+  existingItem: { itemId: "L7", seq: 7, pageIndex: 2, box2d: [100, 21, 150, 950] },
+};
+const recheckDecision = {
+  auditedItems: [{ ...SAMPLES.corolla.stage2.auditedItems[1], itemId: "L7", verdict: "suggest_cut",
+    lawCodes: ["GB/T 18344", "FAKE_ACT"], evWarrantyTip: "FAKE_ACT 《虚构规定》第九十九条" }],
+  negotiationScripts: SAMPLES.corolla.stage2.negotiationScripts,
+};
+
+test("recheck route gates access before parsing and has its own 15-request IP window", async () => {
+  const route = await import("../../app/api/audit/recheck-item/route.ts");
+  assert.equal(route.runtime, "nodejs");
+  assert.equal(route.maxDuration, 30);
+  isolatedEnv({ QUOTERAZOR_DEMO_PASSCODE: "体验 + 1" });
+  assert.equal((await route.POST(request("{"))).status, 401);
+  const headers = { "x-demo-passcode": encodeURIComponent("体验 + 1"), "x-real-ip": "192.0.2.94" };
+  for (let i = 0; i < 15; i++) {
+    const response = await route.POST(request(recheckBody, headers));
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, "NO_API_KEY");
+  }
+  const limited = await route.POST(request(recheckBody, headers));
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+  assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
+});
+
+test("recheck validates the image, box, diagnostics and streamed size before inference", async () => {
+  for (const data of [
+    { ...recheckBody, imageDataUrl: "data:image/jpeg;base64,abc" },
+    { ...recheckBody, existingItem: { ...recheckBody.existingItem, box2d: [1, 2, 1, 3] } },
+    { ...recheckBody, diagnosticContext: { diagnosticNotes: [42] } },
+    { ...recheckBody, siblingItems: [{ rawName: null }] },
+  ]) {
+    assert.equal((await handleRecheckItemRequest(request(data), mocks())).status, 400);
+  }
+  assert.equal((await handleRecheckItemRequest(request("a".repeat(3_670_017)), mocks())).status, 413);
+});
+
+test("recheck accepts Stage 1 notes longer than 240 characters and lists longer than 20", async () => {
+  const diagnosticNotes = ["检查正常".repeat(61), ...Array.from({ length: 20 }, (_, i) => `记录 ${i}`)];
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, diagnosticContext: { diagnosticNotes },
+  }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+    stage1GenerateObjectImpl: async () => ({ object: { found: true, rawName: "空调杀菌", quotedPrice: 180 } }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).diagnosticMeta, { hasFaultOrSafetyAlert: false, diagnosticNotes });
+});
+
+test("recheck bills only vision, including retries, for missing or blank rows", async () => {
+  for (const object of [{ found: false }, { found: true, rawName: "   ", quotedPrice: 0 }]) {
+    let attempts = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody), {
+      ...mocks(),
+      resolveStage1Model: () => ({ ...mockModel, displayModel: "google/gemini-2.5-flash" }),
+      stage1GenerateObjectImpl: async () => ({
+        object: object.found && ++attempts === 1 ? {} : object,
+        usage: { inputTokens: 1000, outputTokens: 100 },
+      }),
+      resolveStage2Model: () => { throw new Error("unexpected audit"); },
+    });
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), {
+      code: "ITEM_NOT_FOUND", message: "框选区域未识别到有效维修项目，请调整框选范围后重试。",
+      usage: object.found
+        ? { calls: 2, inputTokens: 2000, outputTokens: 200, estimatedCostRmb: 0.0079 }
+        : { calls: 1, inputTokens: 1000, outputTokens: 100, estimatedCostRmb: 0.004 },
+    });
+  }
+});
+
+test("recheck retries missing, null, negative or nonfinite prices and accepts an explicit zero", async () => {
+  for (const price of [{}, { quotedPrice: null }, { quotedPrice: -1 }, { quotedPrice: Infinity }]) {
+    let attempts = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody, { "x-real-ip": "192.0.2.95" }), {
+      ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+      stage1GenerateObjectImpl: async () => ({ object: {
+        found: true, rawName: "空调杀菌", ...(++attempts === 1 ? price : { quotedPrice: 0 }),
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const { lineItem, auditedItem, usage } = await response.json();
+    assert.equal(usage.calls, 3);
+    assert.equal(lineItem.quotedPrice, 0);
+    assert.equal(auditedItem.quotedPrice, 0);
+  }
+});
+
+test("recheck scrubs both diagnostic sources and protects brake pads despite a cut decision", async () => {
+  let prompt = "", query = "", vision = "";
+  const privateText = "沪A·69K2E LHGCM82633A004352 139-1842-7731 车主：林思远";
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, vehicleContext: { ...body.vehicleContext, vehicleModelHint: "丰田 " + privateText },
+    diagnosticContext: { hasFaultOrSafetyAlert: true, diagnosticNotes: ["原记录 " + privateText] },
+  }), {
+    ...mocks(),
+    stage1GenerateObjectImpl: async options => {
+      vision = JSON.stringify(options.messages);
+      return { object: { found: true, rawName: "刹车片 " + privateText, quotedPrice: 880, ocrConfidence: 95,
+        category: "parts", hasFaultOrSafetyAlert: false, diagnosticNotes: ["新记录 " + privateText] },
+        usage: { inputTokens: 1000, outputTokens: 100 } };
+    },
+    searchImpl: async options => {
+      query = JSON.stringify(options);
+      return { snippets: ["报价 260 元，电话 13812345678"], degraded: false };
+    },
+    stage2GenerateObjectImpl: async options => {
+      prompt = String(options.prompt);
+      return { object: recheckDecision, usage: { inputTokens: 500, outputTokens: 200 } };
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const result = await response.json();
+  assert.match(vision, /aW1hZ2U=/);
+  assert.match(query, /刹车片/);
+  assert.match(prompt, /"hasFaultOrSafetyAlert":true/);
+  assert.match(prompt, /原记录.*新记录/);
+  assert.match(prompt, /brake_pads/);
+  assert.match(prompt, /报价 260 元/);
+  assert.deepEqual(result.diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: ["原记录", "新记录"] });
+  assert.doesNotMatch(prompt + query + JSON.stringify(result), /沪A|69K2E|LHGCM|139-1842|林思远|13812345678|虚构规定|FAKE_ACT|aW1hZ2U=/);
+  assert.deepEqual(result.lineItem, { id: "L7", seq: 7, pageIndex: 2, box2d: [100, 21, 150, 950], boxConfidence: 1,
+    rawName: "刹车片", category: "parts", quotedPrice: 880, ocrConfidence: 0.95 });
+  const item = result.auditedItem;
+  assert.deepEqual([item.itemId, item.seq, item.matchedStandardId, item.fairPriceMin, item.fairPriceMax, item.confidence],
+    ["L7", 7, "brake_pads", 200, 450, "high"]);
+  assert.deepEqual([item.verdict, item.safetyGuardTriggered, item.defaultCheckedToCut], ["verify_evidence", true, false]);
+  assert.deepEqual(item.lawCodes, ["GB/T 18344"]);
+  assert.deepEqual(result.usage, { calls: 2, inputTokens: 1500, outputTokens: 300, estimatedCostRmb: 0.0254 });
+});
+
+test("recheck attributes warnings across siblings but still guards affected and unattributed rows", async () => {
+  for (const [rawName, original, crop, verdict] of [
+    ["空调杀菌", ["节气门损坏"], [], "suggest_cut"],
+    ["空调杀菌", [], ["节气门损坏"], "suggest_cut"],
+    ["节气门清洗", ["节气门损坏"], [], "verify_evidence"],
+    ["空调杀菌", ["节气门损坏"], ["未知系统告警"], "verify_evidence"],
+    ["干冰清洗", ["发动机损坏"], [], "verify_evidence"],
+  ] as const) {
+    const response = await handleRecheckItemRequest(request({
+      ...recheckBody, diagnosticContext: { hasFaultOrSafetyAlert: original.length > 0, diagnosticNotes: original },
+      siblingItems: [{ rawName: "节气门清洗", matchedStandardId: "throttle_clean" }, { rawName: "发动机检查" }],
+    }, { "x-real-ip": "192.0.2.96" }), {
+      ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+      stage1GenerateObjectImpl: async () => ({ object: {
+        found: true, rawName, quotedPrice: 180, hasFaultOrSafetyAlert: crop.length > 0, diagnosticNotes: crop,
+      } }),
+    });
+    assert.equal(response.status, 200);
+    const { auditedItem, diagnosticMeta } = await response.json();
+    assert.equal(auditedItem.verdict, verdict);
+    assert.equal(auditedItem.safetyGuardTriggered, verdict === "verify_evidence");
+    assert.deepEqual(diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: [...original, ...crop] });
+  }
+});
+
+test("recheck protects ordinary rows when the crop reveals a new unattributed alert", async () => {
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, diagnosticContext: { hasFaultOrSafetyAlert: false },
+  }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision),
+    stage1GenerateObjectImpl: async () => ({ object: {
+      found: true, rawName: "空调杀菌", category: "labor", quotedPrice: 240, hasFaultOrSafetyAlert: true,
+    } }),
+  });
+  assert.equal(response.status, 200);
+  const { auditedItem, diagnosticMeta } = await response.json();
+  assert.deepEqual(diagnosticMeta, { hasFaultOrSafetyAlert: true, diagnosticNotes: [] });
+  assert.equal(auditedItem.verdict, "verify_evidence");
+  assert.equal(auditedItem.defaultCheckedToCut, false);
+});
+
+test("recheck shares one retry across stages and accounts for failed generations", async () => {
+  for (const invalid of ["vision", "audit", "both"]) {
+    let vision = 0, auditCalls = 0;
+    const response = await handleRecheckItemRequest(request(recheckBody), {
+      ...mocks(),
+      stage1GenerateObjectImpl: async () => ({
+        object: ++vision === 1 && invalid !== "audit" ? {} :
+          { found: true, rawName: "刹车片", category: "parts", quotedPrice: 420, ocrConfidence: null },
+        usage: { inputTokens: 100 },
+      }),
+      stage2GenerateObjectImpl: async () => ({
+        object: ++auditCalls === 1 && invalid !== "vision" ? {} : recheckDecision,
+        usage: { outputTokens: 50 },
+      }),
+    });
+    assert.equal(vision + auditCalls, 3);
+    if (invalid === "both") assert.equal(response.status, 502);
+    else {
+      assert.equal(response.status, 200);
+      const { auditedItem, usage } = await response.json();
+      assert.equal(auditedItem.verdict, "verify_evidence");
+      assert.equal(usage.calls, 3);
+      assert.equal(usage.inputTokens, invalid === "vision" ? 200 : 100);
+      assert.equal(usage.outputTokens, invalid === "vision" ? 50 : 100);
+    }
+  }
 });
 
 test("live SSE validates every frame, reconstructs totals, and records all eleven trace steps", async () => {
@@ -1318,4 +1528,421 @@ test("Stage 1 normalizes uploaded pageCount before schema validation and scrubs 
   singleQuote.detectedMeta.dealerName = "辛战锋先生";
   const audited = await completed(await handleAuditRequest(request(), mocks(singleQuote)));
   assert.equal(audited.stage1.detectedMeta.dealerName, undefined);
+});
+
+const ocrKeys = { ALIBABA_CLOUD_ACCESS_KEY_ID: "test-id", ALIBABA_CLOUD_ACCESS_KEY_SECRET: "test-secret" };
+function ocrResponse(words: string[], prob = 90) {
+  return { Data: { width: 1000, height: 1000, prism_wordsInfo: words.map((word, i) => ({
+    word, prob, x: 10 + i % 2 * 500, y: Math.floor(i / 2) * 30, width: 160, height: 20,
+  })) } };
+}
+
+test("Aliyun OCR credentials enable parallel signed binary posts with per-page cost and stable IDs", async () => {
+  isolatedEnv({ ...ocrKeys, ALIBABA_CLOUD_ACCESS_KEY_SECRET: " " });
+  assert.equal(hasAliyunOcrConfig(), false);
+  process.env.ALIYUN_OCR_ACCESS_KEY_SECRET = "test-secret";
+  assert.equal(hasAliyunOcrConfig(), true);
+  isolatedEnv(ocrKeys);
+  const bodies: string[] = [];
+  const nonces = new Set<string>();
+  const result = await recognizePagesWithOcr({
+    images: [{ ...image, pageIndex: 0 }, { pageIndex: 1, dataUrl: "data:image/png;base64,Yg==" }],
+    fetchImpl: async (url, init) => {
+      assert.equal(String(url), "https://ocr-api.cn-hangzhou.aliyuncs.com/");
+      assert.equal(init?.method, "POST");
+      assert.ok(init.signal);
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("content-type"), "application/octet-stream");
+      assert.equal(headers.get("x-acs-action"), "RecognizeGeneral");
+      assert.match(headers.get("authorization")!, /^ACS3-HMAC-SHA256 Credential=test-id,/);
+      nonces.add(headers.get("x-acs-signature-nonce")!);
+      bodies.push(Buffer.from(init.body as Uint8Array).toString());
+      await Promise.resolve();
+      assert.equal(bodies.length, 2);
+      return Response.json(ocrResponse(["报价"]));
+    },
+  });
+  assert.deepEqual(bodies, ["image", "b"]);
+  assert.equal(nonces.size, 2);
+  assert.deepEqual(result.pages.map(p => p.tokens[0].id), ["p0_0", "p1_0"]);
+  assert.equal(result.complete, true);
+  assert.equal(result.calls, 2);
+  assert.equal(result.estimatedCostRmb, 0.004);
+});
+
+test("Aliyun OCR respects cancellation and rejects provider errors without exposing the response", async () => {
+  isolatedEnv({ ALIYUN_OCR_ACCESS_KEY_ID: "id", ALIYUN_OCR_ACCESS_KEY_SECRET: "secret" });
+  const images = [{ ...image, pageIndex: 0 }];
+  const controller = new AbortController();
+  await assert.rejects(recognizePagesWithOcr({ images, signal: controller.signal, fetchImpl: async (_, init) => {
+    controller.abort();
+    init!.signal!.throwIfAborted();
+    return Response.json(ocrResponse(["报价"]));
+  } }), { name: "AbortError" });
+  await assert.rejects(recognizePagesWithOcr({ images, fetchImpl: async () =>
+    new Response("private provider error", { status: 503 }) }), (error: Error) => !error.message.includes("private"));
+});
+
+const fastModel = { ...mockModel, model: "mock/qwen-plus", modelId: "qwen-plus", displayModel: "mock/qwen-plus" };
+const headerWords = [
+  "辛战锋 先生", "135****6855", "京AJD172", "LBV31DU05RSF46855", "服务顾问", "徐建豪",
+  "客户名称: 苏强强", "苏ECE0882", "LFPHC7CD5S2C19998", "17796253997",
+];
+const privateHeader = /辛战锋|135\*|京AJ|LBV31|徐建豪|苏强强|苏ECE|LFPHC|177962|186125/;
+function ocrResult(words: string[], prob = 90) {
+  return { pages: [parseAliyunOcrResponse(ocrResponse(words, prob), 0)], complete: true,
+    latencyMs: 456, calls: 1, estimatedCostRmb: 0.002 };
+}
+
+test("OCR audit retries invalid source IDs once, sends only scrubbed text and charges the actual grouping model", async () => {
+  const prompts: string[] = [];
+  const deps = mocks(SAMPLES.corolla.stage1, {
+    ...SAMPLES.corolla.stage2, auditedItems: [SAMPLES.corolla.stage2.auditedItems[0]],
+  });
+  deps.resolveStage2Model = () => fastModel;
+  deps.ocrImpl = async ({ timeoutMs, signal }) => {
+    assert.equal(timeoutMs, 10_000);
+    assert.ok(signal);
+    return ocrResult([...headerWords, "1", "机油+机滤", "我的移动电话:18612572015", "小计480"]);
+  };
+  deps.stage1GenerateObjectImpl = async ({ prompt, messages, model }) => {
+    assert.equal(model, fastModel.model);
+    assert.equal(messages, undefined);
+    prompts.push(String(prompt));
+    return { object: {
+      isValidAutoQuote: true, detectedMeta: { totalQuotedOnSheet: 480 },
+      lineItems: [{ ...SAMPLES.corolla.stage1.lineItems[0], box2d: [0, 0, 999, 999], boxConfidence: 1,
+        sourceTokenIds: prompts.length === 1 ? ["p1_0"] : ["p0_10", "p0_11", "p0_13"] }],
+      privacyBoxes: [],
+    }, usage: { inputTokens: 1000, outputTokens: 100 } };
+  };
+  const stage2Generate = deps.stage2GenerateObjectImpl!;
+  deps.stage2GenerateObjectImpl = async options => {
+    assert.doesNotMatch(String(options.prompt), privateHeader);
+    return stage2Generate(options);
+  };
+  const { stage1, stage2 } = await completed(await handleAuditRequest(request({
+    ...body, vehicleContext: { ...body.vehicleContext, vehicleModelHint: "BMW X3 辛战锋 先生 135****6855" },
+  }), deps));
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) {
+    assert.match(prompt, /p0_11\[y150-170,x510-670\] 机油\+机滤/);
+    assert.match(prompt, /\[已脱敏\]/);
+    assert.doesNotMatch(prompt, privateHeader);
+  }
+  assert.deepEqual(stage1.privacyBoxes[0], { type: "name", pageIndex: 0, box2d: [0, 6, 24, 174] });
+  assert.equal(stage1.privacyBoxes.length, 10);
+  assert.deepEqual(stage1.lineItems[0], { ...SAMPLES.corolla.stage1.lineItems[0],
+    box2d: [148, 8, 202, 672], boxConfidence: 0.96, ocrConfidence: 0.9 });
+  const { trace, telemetry } = stage2;
+  assert.equal(trace.retries, 1);
+  assert.equal(trace.stage1Model, fastModel.displayModel);
+  assert.equal(trace.events[0].detail.ocrLatencyMs, 456);
+  assert.equal(trace.events[0].detail.ocrCalls, 1);
+  assert.equal(trace.events[0].detail.ocrFastPath, true);
+  assert.equal(telemetry.inputTokens, 2500);
+  assert.equal(telemetry.estimatedCostRmb, 0.0048);
+});
+
+test("OCR audit accepts two usable pages and short-circuits non-quotes", async () => {
+  const deps = mocks();
+  deps.ocrImpl = async () => ({
+    pages: [parseAliyunOcrResponse(ocrResponse(["a", "b", "c", "d"]), 0),
+      parseAliyunOcrResponse(ocrResponse(["e", "f"], 72), 1)],
+    complete: true, latencyMs: 200, calls: 2, estimatedCostRmb: 0.004,
+  });
+  deps.stage1GenerateObjectImpl = async ({ prompt }) => {
+    assert.match(String(prompt), /p0_3.*d[\s\S]*p1_0.*e/);
+    return { object: { isValidAutoQuote: false, rejectionReason: "无关图片", detectedMeta: {}, lineItems: [] } };
+  };
+  const stream = await events(await handleAuditRequest(request({ ...body, images: [image, image] }), deps));
+  assert.equal(stream[1].type, "short_circuit");
+  assert.equal(AgentTraceSchema.parse(Reflect.get(stream[1], "trace")).events[0].detail.ocrCalls, 2);
+});
+
+test("OCR audit sends all images to vision if any page is missing, blank, sparse or below 72%", async () => {
+  const first = parseAliyunOcrResponse(ocrResponse(["a", "b", "c", "d"], 100));
+  for (const pages of [[first], [first, first], [first, parseAliyunOcrResponse(ocrResponse([]), 1)],
+    [first, parseAliyunOcrResponse(ocrResponse(["e"]), 1)],
+    [first, parseAliyunOcrResponse(ocrResponse(["e", "f"], 71), 1)]]) {
+    const result = await runStage1WithOcrOrVision({
+      ...body, images: [image, image], visionModel: mockModel, textModel: fastModel,
+      ocrImpl: async () => ({ complete: true, pages, latencyMs: 50, calls: 2, estimatedCostRmb: 0.004 }),
+      generateObjectImpl: async ({ messages }) => {
+        const content = messages?.[0].content;
+        assert.ok(Array.isArray(content));
+        assert.equal(content.filter(part => part.type === "file").length, 2);
+        return { object: SAMPLES.corolla.stage1 };
+      },
+    });
+    assert.equal(result.ocrFastPath, false);
+    assert.equal(result.ocrCostRmb, 0.004);
+  }
+});
+
+const groupedLines = [
+  { ...SAMPLES.corolla.stage1.lineItems[0], sourceTokenIds: ["p0_0", "p0_1"] },
+  { ...SAMPLES.corolla.stage1.lineItems[1], sourceTokenIds: ["p0_2", "p0_3"] },
+];
+
+function groupOcrLines(firstAttempt: typeof groupedLines) {
+  let attempts = 0;
+  return runStage1WithOcrOrVision({
+    ...body, visionModel: mockModel, textModel: fastModel,
+    ocrImpl: async () => ocrResult(["机油", "480", "空滤", "250"]),
+    generateObjectImpl: async () => ({ object: {
+      isValidAutoQuote: true, detectedMeta: {}, lineItems: attempts++ ? groupedLines : firstAttempt,
+    } }),
+  });
+}
+
+test("OCR grouping retries invalid line IDs, sequence, page and conflicting or unknown source IDs", async () => {
+  const [first, second] = groupedLines;
+  for (const invalid of [
+    { id: first.id }, { seq: 3 }, { pageIndex: 1 }, { sourceTokenIds: ["p0_2", "missing"] },
+    { sourceTokenIds: ["p0_1", "p0_0"] }, { sourceTokenIds: ["p0_1", "p0_2"] },
+  ]) {
+    const { retries, stage1 } = await groupOcrLines([first, { ...second, ...invalid }]);
+    assert.equal(retries, 1, JSON.stringify(invalid));
+    assert.deepEqual(stage1.lineItems.map(item => item.boxConfidence), [0.96, 0.96]);
+  }
+});
+
+test("OCR grouping downgrades overlapping union boxes even for distinct source IDs", async () => {
+  const [first, second] = groupedLines;
+  const { stage1 } = await groupOcrLines([
+    { ...first, sourceTokenIds: ["p0_0", "p0_3"] }, { ...second, sourceTokenIds: ["p0_1", "p0_2"] },
+  ]);
+  assert.deepEqual(stage1.lineItems.map(item => item.boxConfidence), [0.45, 0.45]);
+});
+
+test("OCR keeps the successful page's usage when a sibling fails and the audit falls back to vision", async () => {
+  isolatedEnv(ocrKeys);
+  const images = [image, { dataUrl: "data:image/png;base64,Yg==" }];
+  const partial = await recognizePagesWithOcr({
+    images, fetchImpl: async (_, init) => Buffer.from(init!.body as Uint8Array).toString() === "image"
+      ? new Response("private error", { status: 503 }) : Response.json(ocrResponse(["机油", "480", "小计"])),
+  });
+  assert.equal(partial.complete, false);
+  assert.deepEqual(partial.pages.map(p => p.pageIndex), [1]);
+  assert.equal(partial.calls, 1);
+  assert.equal(partial.estimatedCostRmb, 0.002);
+  const { stage2 } = await completed(await handleAuditRequest(request({ ...body, images }), {
+    ...mocks(), ocrImpl: async () => partial,
+  }));
+  const { detail } = stage2.trace.events[0];
+  assert.equal(detail.ocrFastPath, false);
+  assert.equal(detail.ocrCalls, 1);
+  assert.equal(detail.ocrCostRmb, 0.002);
+  assert.equal(stage2.telemetry.estimatedCostRmb, 0.0282);
+});
+
+test("OCR audit falls back to vision on short, low-confidence or failed OCR and accounts for completed pages", async () => {
+  for (const reason of ["short", "low", "failed"]) {
+    const deps = mocks();
+    let attempted = false;
+    deps.ocrImpl = async () => {
+      attempted = true;
+      if (reason === "failed") throw new Error("private OCR failure");
+      return reason === "short" ? ocrResult(["a", "b"]) : ocrResult(["a", "b", "c"], 71);
+    };
+    const generate = deps.stage1GenerateObjectImpl!;
+    deps.stage1GenerateObjectImpl = async options => {
+      assert.match(JSON.stringify(options.messages), /image\/jpeg/);
+      return generate(options);
+    };
+    const { stage2 } = await completed(await handleAuditRequest(request(), deps));
+    assert.ok(attempted);
+    assert.equal(stage2.telemetry.stage1Model, mockModel.displayModel);
+    assert.equal(stage2.telemetry.estimatedCostRmb, reason === "failed" ? 0.0262 : 0.0282);
+    assert.ok(!stage2.trace.events[0].detail.ocrFastPath);
+  }
+});
+
+test("OCR timeout aborts hung recognition and leaves time for the original vision path", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const deps = mocks();
+  let ocrSignal: AbortSignal | undefined;
+  deps.ocrImpl = ({ signal }) => {
+    ocrSignal = signal;
+    return new Promise(() => {});
+  };
+  const response = await handleAuditRequest(request(), deps);
+  assert.ok(ocrSignal);
+  t.mock.timers.tick(10_000);
+  const { stage2 } = await completed(response);
+  assert.ok(ocrSignal.aborted);
+  assert.equal(stage2.telemetry.stage1LatencyMs, 10_000);
+  assert.equal(stage2.trace.events[0].detail.ocrLatencyMs, 10_000);
+  assert.equal(stage2.trace.events[0].detail.ocrCalls, 1);
+});
+
+test("the hard OCR deadline retains a completed page's cost when the other request hangs", async t => {
+  isolatedEnv(ocrKeys);
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const images = [image, { dataUrl: "data:image/png;base64,Yg==" }];
+  const response = await handleAuditRequest(request({ ...body, images }), {
+    ...mocks(), ocrImpl: options => recognizePagesWithOcr({
+      ...options, fetchImpl: async (_, init) => Buffer.from(init!.body as Uint8Array).toString() === "image"
+        ? Response.json(ocrResponse(["机油", "480", "小计"])) : new Promise<Response>(() => {}),
+    }),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(10_000);
+  const { stage2 } = await completed(response);
+  assert.equal(stage2.trace.events[0].detail.ocrCalls, 1);
+  assert.equal(stage2.trace.events[0].detail.ocrCostRmb, 0.002);
+  assert.equal(stage2.telemetry.estimatedCostRmb, 0.0282);
+});
+
+test("enabling overrides without supplying a model keeps OCR and diagnostic text in Stage 1", async t => {
+  isolatedEnv({ ...ocrKeys, QUOTERAZOR_ALLOW_MODEL_OVERRIDE: "1" });
+  t.mock.method(globalThis, "fetch", async () => Response.json(ocrResponse([
+    "车主：", "轮胎鼓包", "车主：制动渗油", "宝马 空滤 13717590597", "送修人", "张三", "VIN: L", "SVAB4187C2181234",
+  ])));
+  const deps = mocks();
+  let sent = "";
+  deps.stage1GenerateObjectImpl = async ({ prompt }) => {
+    sent = String(prompt);
+    return { object: { isValidAutoQuote: false, detectedMeta: {}, privacyBoxes: [], lineItems: [] } };
+  };
+  const stream = await events(await handleAuditRequest(request(), deps));
+  assert.equal(stream[1].type, "short_circuit");
+  assert.equal(AgentTraceSchema.parse(Reflect.get(stream[1], "trace")).events[0].detail.ocrFastPath, true);
+  assert.match(sent, /轮胎鼓包/);
+  assert.match(sent, /车主：制动渗油/);
+  assert.match(sent, /宝马 空滤 13717590597/);
+  assert.doesNotMatch(sent, /张三|VIN: L|SVAB4187/);
+});
+
+test("authorized eval overrides bypass configured OCR", async t => {
+  isolatedEnv({ ...ocrKeys, QUOTERAZOR_ALLOW_MODEL_OVERRIDE: "1" });
+  const network = t.mock.method(globalThis, "fetch", async () => Response.json(ocrResponse(["a", "b", "c"])));
+  const deps = mocks();
+  deps.resolveStage1Model = override => ({ ...mockModel, displayModel: override!.stage1Model! });
+  const { stage2 } = await completed(await handleAuditRequest(request({
+    ...body, modelOverride: { stage1Model: "vision-under-test" },
+  }), deps));
+  assert.equal(stage2.trace.stage1Model, "vision-under-test");
+  assert.equal(network.mock.callCount(), 0);
+});
+
+test("OCR vehicle detection needs no model, uses page zero only and falls back on missing hints or failure", async () => {
+  const result = await handleDetectVehicleRequest(request({ images: [
+    { dataUrl: "data:image/png;base64,Yg==", pageIndex: 1 }, { ...image, pageIndex: 0 },
+  ] }), {
+    resolveStage1Model: () => { throw new Error("no model"); },
+    ocrImpl: async ({ images }) => {
+      assert.deepEqual(images, [{ ...image, pageIndex: 0 }]);
+      return ocrResult(["车型描述", "BMW X3 xDrive30i", "40,641 km"]);
+    },
+  });
+  assert.deepEqual(await result.json(), { vehicleModelHint: "BMW X3 xDrive30i", mileageKm: 40641,
+    vehicleTier: "luxury_bba", usage: { ...unmeteredDetection, estimatedCostRmb: 0.002 } });
+  for (const failed of [false, true]) {
+    const response = await handleDetectVehicleRequest(request(), {
+      ...mocks(), ocrImpl: async () => {
+        if (failed) throw new Error();
+        return ocrResult(["车牌号", "京AJD172"]);
+      },
+      stage1GenerateObjectImpl: async ({ messages }) => {
+        assert.ok(messages);
+        return { object: { mileageKm: 12 }, usage: { inputTokens: 1000 } };
+      },
+    });
+    assert.deepEqual(await response.json(), { mileageKm: 12,
+      usage: { calls: failed ? 1 : 2, inputTokens: 1000, outputTokens: 0, estimatedCostRmb: failed ? 0.002 : 0.004 } });
+  }
+});
+
+test("OCR recheck scrubs contacts, requires an explicit price and bills OCR plus text and audit calls", async () => {
+  let attempts = 0;
+  const response = await handleRecheckItemRequest(request(recheckBody, { "x-real-ip": "192.0.2.123" }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision), resolveStage2Model: () => fastModel,
+    ocrImpl: async ({ images }) => {
+      assert.deepEqual(images, [{ dataUrl: image.dataUrl, pageIndex: 0 }]);
+      return ocrResult([...headerWords, "机油", "0.00"], 80);
+    },
+    stage1GenerateObjectImpl: async ({ model, prompt, messages }) => {
+      assert.equal(model, fastModel.model);
+      assert.equal(messages, undefined);
+      assert.match(String(prompt), /机油/);
+      assert.doesNotMatch(String(prompt), privateHeader);
+      return { object: { found: true, rawName: "机油", quotedPrice: ++attempts === 1 ? undefined : 0 },
+        usage: { inputTokens: 1000, outputTokens: 100 } };
+    },
+    engineDeps: { shouldSearch: () => ({ shouldSearch: false, reason: "" }) },
+  });
+  const { lineItem, usage } = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(attempts, 2);
+  assert.equal(lineItem.quotedPrice, 0);
+  assert.equal(lineItem.pageIndex, 2);
+  assert.deepEqual(lineItem.box2d, recheckBody.existingItem.box2d);
+  assert.deepEqual(usage, { calls: 4, inputTokens: 2500, outputTokens: 410, estimatedCostRmb: 0.0048 });
+});
+
+test("OCR recheck low-quality fallback and text-only missing rows retain billed usage", async () => {
+  for (const prob of [71, 72]) {
+    const response = await handleRecheckItemRequest(request(recheckBody, { "x-real-ip": "192.0.2.124" }), {
+      ...mocks(), ocrImpl: async () => ocrResult(["机油", "小计"], prob),
+      stage1GenerateObjectImpl: async ({ messages }) => {
+        assert.equal(!!messages, prob < 72);
+        return { object: { found: false }, usage: { inputTokens: 1000 } };
+      },
+    });
+    assert.equal(response.status, 422);
+    assert.deepEqual((await response.json()).usage, { calls: 2, inputTokens: 1000, outputTokens: 0, estimatedCostRmb: 0.004 });
+  }
+});
+
+test("configured OCR at exactly 72% uses the installed text SDK with no images or identifiers", async t => {
+  isolatedEnv({ ...ocrKeys, DASHSCOPE_API_KEY: "test", ALIYUN_OCR_ACTION: "RecognizeAdvanced", ALIYUN_OCR_ENDPOINT: "ocr.example.com" });
+  const sent: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    if (String(url) === "https://ocr.example.com/") {
+      return Response.json(ocrResponse(["客户名称:苏强强", "京AJD172", "机油", "480", "小计", "480"], 72));
+    }
+    sent.push(String(init.body));
+    return Response.json({
+      id: "test", created: 1, model: "test",
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
+        isValidAutoQuote: true, detectedMeta: {}, lineItems: [
+          { id: "c1", seq: 1, category: "parts", rawName: "机油", quotedPrice: 480,
+            pageIndex: 0, sourceTokenIds: ["p0_2", "p0_3"] },
+        ],
+      }) } }],
+      usage: { prompt_tokens: 32, completion_tokens: 16, total_tokens: 48 },
+    });
+  });
+  const deps = mocks(SAMPLES.corolla.stage1, {
+    ...SAMPLES.corolla.stage2, auditedItems: [SAMPLES.corolla.stage2.auditedItems[0]],
+  });
+  const response = await handleAuditRequest(request(), {
+    ...deps, resolveStage1Model, resolveStage2Model, stage1GenerateObjectImpl: undefined,
+  });
+  const stream = await events(response);
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(sent[0], /苏强强|京AJD172|image_url|base64|aW1hZ2U=/);
+  assert.match(sent[0], /sourceTokenIds/);
+  assert.equal(JSON.parse(sent[0]).model, resolveStage2Model().modelId);
+  const last = stream.at(-1);
+  assert.ok(last?.type === "complete");
+  assert.equal(last.result.stage1.lineItems[0].ocrConfidence, 0.72);
+});
+
+test("OCR recheck strips masked numbers and salutations from user diagnostics before Stage 2", async () => {
+  const response = await handleRecheckItemRequest(request({
+    ...recheckBody, diagnosticContext: { diagnosticNotes: ["辛战锋 先生 135****6855 刹车片剩余2.1mm"] },
+  }, { "x-real-ip": "192.0.2.125" }), {
+    ...mocks(SAMPLES.corolla.stage1, recheckDecision), ocrImpl: async () => ocrResult(["刹车片", "480"]),
+    stage1GenerateObjectImpl: async () => ({ object: { found: true, rawName: "刹车片", quotedPrice: 480 } }),
+    stage2GenerateObjectImpl: async ({ prompt }) => {
+      assert.doesNotMatch(String(prompt), privateHeader);
+      assert.match(String(prompt), /2\.1mm/);
+      return { object: recheckDecision };
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.doesNotMatch(await response.text(), privateHeader);
 });

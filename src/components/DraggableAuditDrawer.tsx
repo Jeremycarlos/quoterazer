@@ -7,7 +7,7 @@ import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
 import type { QuoteRazorTheme } from "./PhoneFrameShell";
-import { SpatialReceiptCanvas, verdictPresentation } from "./SpatialReceiptCanvas";
+import { SpatialReceiptCanvas, verdictPresentation, type SpatialReceiptCanvasProps } from "./SpatialReceiptCanvas";
 
 export type DrawerDetent = "peek" | "half" | "full";
 
@@ -33,7 +33,8 @@ export interface AuditReviewSummary {
   netSavingsMin: number;
   netSavingsMax: number;
 }
-export interface DraggableAuditDrawerProps {
+export interface DraggableAuditDrawerProps extends Pick<SpatialReceiptCanvasProps,
+  "onAdjustBox" | "onRecheckItem" | "recheckingItemId"> {
   result: FinalAuditResult;
   pages?: readonly PreparedPage[];
   vehicleContext?: VehicleContext;
@@ -207,21 +208,15 @@ function detentHeight(detent: DrawerDetent, stageHeight: number) {
   return Math.min(max, detent === "peek" ? 48 : Math.max(48, Math.round(stageHeight * 0.48)));
 }
 
-const reportIds = new WeakMap<FinalAuditResult, number>();
-let nextReportId = 0;
-
 export function DraggableAuditDrawer(props: DraggableAuditDrawerProps) {
-  let id = reportIds.get(props.result);
-  if (id === undefined) {
-    id = ++nextReportId;
-    reportIds.set(props.result, id);
-  }
-  return <AuditReport key={`${id}/${props.auditId ?? ""}`} {...props} />;
+  // Editing a box replaces the result object on every move. Keep the gesture and spotlight mounted.
+  return <AuditReport key={props.auditId ?? props.result.sampleKey} {...props} />;
 }
 
 function AuditReport({
   result, pages, vehicleContext, suspectItemId, review: controlledReview, onReviewChange, onHeightChange, initialDetent = "half",
   maskPii: controlledMask, onMaskPiiChange, fallbackMode = false, notice, onEditVehicle,
+  onAdjustBox, onRecheckItem, recheckingItemId,
   theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onToast,
 }: DraggableAuditDrawerProps) {
   const [localReview, setReview] = useState<AuditReviewState>(emptyReview);
@@ -232,6 +227,7 @@ function AuditReport({
   const splitStage = useRef<HTMLDivElement>(null);
   const drawerScroll = useRef<HTMLDivElement>(null);
   const keepFold = useRef<HTMLDetailsElement>(null);
+  const previousItems = useRef(result.stage2.auditedItems);
   const heightRef = useRef(0);
   const heightListener = useRef(onHeightChange);
   const frame = useRef(0);
@@ -277,7 +273,10 @@ function AuditReport({
   }, []);
 
   useEffect(() => {
-    if (!spotlight || spotlight.origin !== "paper") return;
+    // A recheck can move the focused card to another group, including the collapsed keep list.
+    const refreshed = previousItems.current !== result.stage2.auditedItems;
+    previousItems.current = result.stage2.auditedItems;
+    if (!spotlight || (!refreshed && spotlight.origin !== "paper")) return;
     const card = Array.from(drawerScroll.current?.querySelectorAll<HTMLElement>("[data-cid]") ?? [])
       .find(element => element.dataset.cid === spotlight.id);
     const scroll = drawerScroll.current;
@@ -302,7 +301,7 @@ function AuditReport({
       window.clearTimeout(settleTimer);
       observer.disconnect();
     };
-  }, [spotlight, detent]);
+  }, [spotlight, detent, result.stage2.auditedItems]);
 
   function publishHeight(next: number) {
     heightRef.current = next;
@@ -418,6 +417,7 @@ function AuditReport({
     </div>
     <div ref={splitStage} className="split-stage">
       <SpatialReceiptCanvas drawerHeight={height} pages={pages} stage1={result.stage1} items={summary.items}
+        onAdjustBox={onAdjustBox} onRecheckItem={onRecheckItem} recheckingItemId={recheckingItemId}
         sampleKey={result.sampleKey} spotlightId={spotlight?.id} spotlightRequest={spotlight?.request} onSpotlight={id => changeSpotlight(id, "paper")}
         maskPii={mask} fallbackMode={fallbackMode} />
       <div className="detent-drawer" style={{ height }}>
