@@ -472,7 +472,7 @@ function CaptureFullscreen({
           {cameraStatus === "live" ? "对准整张报价单 · 保持文字清晰"
             : cameraStatus === "starting" ? "正在启动后置镜头…"
               : cameraStatus === "native_only" ? "点快门调用系统原相机 · 或左下角选图"
-                : "桌面端不开启前置镜头 · 请选图或拖入报价单"}
+                : "选择或拖入报价单照片（最多 3 页）"}
         </span>
         {onTrySample ? <button type="button" className="qr-cam-pill-btn" disabled={busy !== null} onClick={onTrySample}>示例单</button>
           : <span className="w-8" aria-hidden="true" />}
@@ -509,7 +509,7 @@ function CaptureFullscreen({
             <p className="text-[11.5px] leading-relaxed text-slate-400">
               {cameraStatus === "native_only"
                 ? "当前环境未开启网页取景，点下方快门或按钮可直接调用系统原相机拍摄（画质更清晰）。"
-                : "电脑端不擅自打开前置摄像头；支持点击选图、直接拖拽图片至此，最多 3 页。"}
+                : "支持点击选图或直接拖入清晰照片，最多可连续上传 3 页报价单。"}
             </p>
             <div className="mt-2 flex flex-wrap justify-center gap-2">
               {cameraStatus === "native_only" && <button type="button" className="qr-cam-primary-sm"

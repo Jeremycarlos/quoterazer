@@ -36,7 +36,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
   return <PhoneFrameShell theme={theme} onThemeChange={setTheme} screen={screen}
     sampleKey={sampleKey} onSampleChange={key => startSampleAudit(key, false)}
     onStageAction={handleStageAction} fallbackMode={workflow.fallbackMode} toast={workflow.toast}>
-    {screen === "home" && <HomeDashboard vehicleContext={vehicleContext} sampleKey={sampleKey}
+    {screen === "home" && <HomeDashboard theme={theme} onThemeChange={setTheme} vehicleContext={vehicleContext} sampleKey={sampleKey}
       recentQuotes={workflow.recentQuotes} onOpenRecent={workflow.openRecent}
       onCapture={openCapture} onOpenUtility={setActiveUtility} onOpenSample={startSampleAudit} onToast={showToast} />}
 

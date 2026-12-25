@@ -317,57 +317,41 @@ const prototypeStyles = `
   flex-shrink: 0;
 }
 
-/* De-duplicated 3-Icon Utility Grid (Zero overlap with Camera FAB!) */
+/* Clean 2-Up Utility Action Grid (100% live, zero dead placeholders) */
 .qr-stage .action-grid {
   margin: 0 14px 12px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  padding: 13px 8px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
 }
 .qr-stage .action-cell {
-  border: none;
-  background: transparent;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  border-radius: 12px;
+  padding: 10px 11px;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 6px;
+  gap: 9px;
   cursor: pointer;
   position: relative;
+  min-width: 0;
 }
-.qr-stage .action-cell:active { transform: scale(0.95); }
+.qr-stage .action-cell:hover { border-color: var(--border-strong); }
+.qr-stage .action-cell:active { transform: scale(0.97); }
 .qr-stage .action-icon {
-  width: 42px;
-  height: 42px;
-  border-radius: 11px;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--ink-1);
+  flex-shrink: 0;
 }
-.qr-stage .action-icon.accent {
-  background: var(--brand-soft);
-  border-color: var(--brand-glow);
-  color: var(--brand);
-}
-.qr-stage .action-label { font-size: 11px; font-weight: 500; color: var(--ink-2); }
-.qr-stage .v2-tag {
-  position: absolute;
-  top: -4px;
-  right: 6px;
-  font-size: 9px;
-  font-weight: 700;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  color: var(--ink-3);
-}
+.qr-stage .action-label { font-size: 12px; font-weight: 600; color: var(--ink-1); }
 
 /* Minimal Savings Hero Banner */
 .qr-stage .savings-hero {
@@ -447,7 +431,7 @@ const prototypeStyles = `
   padding: 1px 6px; border-radius: 5px;
 }
 
-/* CamScanner-style Bottom Bar with Raised Center Camera Button */
+/* Minimal 3-Slot Single-Hand Bottom Bar with Raised Center Camera FAB */
 .qr-stage .cs-bottom-bar {
   position: absolute;
   left: 0; right: 0; bottom: 0;
@@ -456,7 +440,7 @@ const prototypeStyles = `
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--border);
   display: grid;
-  grid-template-columns: 1fr 1fr 74px 1fr 1fr;
+  grid-template-columns: 1fr 84px 1fr;
   align-items: center;
   z-index: 25;
 }
@@ -930,6 +914,8 @@ const prototypeStyles = `
   gap: 4px;
 }
 .qr-stage details.ac-more summary::-webkit-details-marker { display: none; }
+.qr-stage details.ac-more summary svg { transition: transform 0.16s ease; }
+.qr-stage details.ac-more[open] summary svg { transform: rotate(180deg); }
 .qr-stage .ac-more-body {
   margin-top: 6px;
   padding: 7px 9px;
@@ -1134,6 +1120,40 @@ const prototypeStyles = `
   justify-content: center;
   gap: 6px;
   box-shadow: 0 4px 14px var(--brand-glow);
+}
+.qr-stage .ms-secondary-btn {
+  margin-top: 8px;
+  width: 100%;
+  height: 40px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  color: var(--ink-1);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.qr-stage .ms-secondary-btn:hover { border-color: var(--ink-3); }
+.qr-stage .qr-report-telemetry { background: transparent; color: var(--ink-3); font-weight: 500; }
+.qr-stage .qr-chat-status {
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--verify-bg); border: 1px solid var(--verify-border);
+  color: var(--verify); font-size: 11px; line-height: 1.4;
+}
+.qr-stage .qr-search-wrap { position: relative; }
+.qr-stage .qr-search-icon {
+  position: absolute; left: 10px; top: 50%; transform: translateY(-50%);
+  color: var(--ink-3); pointer-events: none;
+}
+.qr-stage .qr-search-clear {
+  position: absolute; right: 7px; top: 50%; transform: translateY(-50%);
+  width: 22px; height: 22px; border-radius: 999px; border: none;
+  background: var(--bg-elevated); color: var(--ink-2);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
 }
 
 .qr-stage details.reb-card {

@@ -151,7 +151,7 @@ test("garage form uses noValidate custom dark validation with short single-line 
   }));
   const html = () => renderToStaticMarkup(form.current);
   assert.match(html(), /<form[^>]*novalidate\b/i);
-  assert.doesNotMatch(html(), /type="number"|车龄一键快选|8年\+/);
+  assert.doesNotMatch(html(), /type="number"|车龄一键快选|8年\+|丰田卡罗拉 1\.2T/);
   assert.match(html(), />km<\/span>/);
   assert.match(html(), />年<\/span>/);
   assert.doesNotMatch(html(), /请填写车龄/);
@@ -330,10 +330,10 @@ test("audit copilot follows the current summary and tone and appends or clears c
 test("pre-visit copilot filters chips by category without losing the conversation", t => {
   const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
   const html = () => renderToStaticMarkup(chat.current);
-  assert.match(html(), /4S 防宰反击副驾/);
+  assert.match(html(), /4S 防宰反击库/);
   assert.match(html(), /进店前先心里有底/);
-  assert.match(html(), /自定义追问将于下一阶段接入/);
-  assert.doesNotMatch(html(), /<input|<textarea|法规硬刚|顾问说：/);
+  assert.match(html(), /点选上方顾问常见话术，即刻生成带依据的反击回复/);
+  assert.doesNotMatch(html(), /<input|<textarea|法规硬刚|顾问说：|下一阶段接入/);
   for (const card of STANDALONE_REBUTTALS) assert.ok(html().includes(card.advisorClaim));
   clickButton(chat.current, "新能源");
   for (const card of STANDALONE_REBUTTALS) assert.equal(html().includes(card.advisorClaim), card.cat === "ev");
@@ -342,6 +342,32 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   assertReply(chat.current, ev);
   clickButton(chat.current, "配件油液");
   assertReply(chat.current, ev);
+});
+
+test("pre-launch polish keeps home clean (no dead V2/raw enums), hides struck original when no savings, and shows presets only on Home", () => {
+  const app = renderToStaticMarkup(createElement(QuoteRazorApp));
+  assert.doesNotMatch(app, /购车预算|V2 规划|单方车主立场/);
+  assert.match(app, /保养周期查/);
+  assert.match(app, /单项比价查/);
+  assert.match(app, /切换保时捷竞速银浅色/);
+  assert.doesNotMatch(JSON.stringify(SAMPLES), /\[engine_internal_flush\]|\[throttle_clean\]|\[catalytic_clean\]/);
+
+  const homeGarage = renderToStaticMarkup(createElement(GarageSheet, {
+    open: true, vehicleContext: vehicle, onSave() {}, onClose() {},
+  }));
+  assert.match(homeGarage, /丰田卡罗拉 1\.2T/);
+
+  const editGarage = renderToStaticMarkup(createElement(GarageSheet, {
+    open: true, editingLiveReport: true, vehicleContext: vehicle, onSave() {}, onClose() {},
+  }));
+  assert.doesNotMatch(editGarage, /丰田卡罗拉 1\.2T/);
+
+  const guardedReport = renderToStaticMarkup(createElement(DraggableAuditDrawer, {
+    result: SAMPLES.corolla, review: { checked: {}, editedPrices: {}, symptomActive: true },
+    theme: "ferrari", onThemeChange() {}, onBack() {}, onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {},
+  }));
+  assert.match(guardedReport, /已按异常车况逐项核实/);
+  assert.doesNotMatch(guardedReport, /已启安全熔断|kpi-orig/);
 });
 
 test("minimal half-screen receipt removes top toolbar, unifies focus highlight, clears on whitespace and opens original viewer", t => {

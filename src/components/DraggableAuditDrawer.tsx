@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, Crop, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
+import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, Crop, MessageSquare, Moon, Pencil, Share2, ShieldAlert, Sun, Tag } from "lucide-react";
 import { evidenceHold, formatMoney, reportVehicle, reviewSumCheck } from "@/lib/audit-review";
 import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditedItem, Box2D, FinalAuditResult, Verdict } from "@/types/audit";
@@ -114,7 +114,7 @@ export function computeAuditSummary(result: FinalAuditResult, review: AuditRevie
 }
 
 const verdictIcons = {
-  suggest_cut: CircleMinus, negotiate_or_diy: DollarSign, verify_evidence: ShieldAlert, standard_keep: Check,
+  suggest_cut: CircleMinus, negotiate_or_diy: Tag, verify_evidence: ShieldAlert, standard_keep: Check,
 };
 const confidenceLabels = { high: "高置信", medium: "中置信", low: "低置信" };
 const detents: ReadonlyArray<readonly [DrawerDetent, string]> = [["peek", "看原单"], ["half", "同屏"], ["full", "全屏"]];
@@ -404,7 +404,7 @@ function AuditReport({
       <button type="button" className="rep-nav-btn whitespace-nowrap" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />首页</button>
       <h1 className="rep-nav-title qr-report-title" title={`${vehicle} · 审计单`}>{vehicle} · 审计单</h1>
       <div className="rep-nav-actions">
-        <button type="button" className="icon-pill-btn" onClick={onOpenTelemetry} aria-label="查看 PM 评测轨迹"><Activity size={12} aria-hidden="true" />评测</button>
+        <button type="button" className="icon-pill-btn qr-report-telemetry" onClick={onOpenTelemetry} aria-label="查看 PM 评测轨迹"><Activity size={12} aria-hidden="true" />AI 轨迹</button>
         <button type="button" className="icon-pill-btn" onClick={() => onThemeChange(theme === "ferrari" ? "porsche" : "ferrari")}
           aria-label={theme === "ferrari" ? "切换保时捷竞速银" : "切换法拉利碳纤红"}>
           {theme === "ferrari" ? <Sun size={12} aria-hidden="true" /> : <Moon size={12} aria-hidden="true" />}
@@ -420,15 +420,15 @@ function AuditReport({
         </button> : <div className="kpi-meta">{vehicleMeta}</div>}
         <div className="kpi-nums">
           <span className="kpi-net tabular" aria-label={`店内实付 ${formatMoney(summary.storePay)}`}>{formatMoney(summary.storePay)}</span>
-          <span className="kpi-orig tabular">原单 {formatMoney(summary.extractedTotal)}</span>
+          {summary.storePay < summary.extractedTotal && <span className="kpi-orig tabular">原单 {formatMoney(summary.extractedTotal)}</span>}
         </div>
       </div>
-      <div className="kpi-save-box"><div className="kpi-save-k">净省（含自购差价）</div><div className="kpi-save-v tabular">{netSavingsText(summary)}</div></div>
+      <div className="kpi-save-box"><div className="kpi-save-k">扣自购预计净省</div><div className="kpi-save-v tabular">{netSavingsText(summary)}</div></div>
     </div>
     <div className="qr-kpi-controls">
       <button type="button" className={`r-pill ${review.symptomActive ? "active" : ""}`}
         disabled={vehicleHasSymptoms} title={vehicleHasSymptoms ? "车况已标记异常，全部项目需索证核实" : undefined}
-        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已启安全熔断" : "有异响/抖动/故障灯？"}</button>
+        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已按异常车况逐项核实" : "有异响/抖动/故障灯？"}</button>
       <label className="r-pill"><input type="checkbox" checked={mask} onChange={event => {
         if (controlledMask === undefined) setMask(event.target.checked);
         onMaskPiiChange?.(event.target.checked);
@@ -484,7 +484,7 @@ function AuditReport({
         <div className="tabular text-[11px] text-[var(--ink-3)]">店内当场少付 {formatMoney(summary.storeSavings)}</div>
       </div>
       <div className="qr-dock-actions">
-        <button type="button" className="icon-pill-btn" aria-label="分享 9:16 脱敏战报" onClick={() => onOpenShare(summary)}><ImageDown size={14} aria-hidden="true" /></button>
+        <button type="button" className="icon-pill-btn" aria-label="分享脱敏战报" onClick={() => onOpenShare(summary)}><Share2 size={14} aria-hidden="true" /></button>
         <button type="button" className="dock-cta" onClick={() => onOpenTeleprompter(summary)}><MessageSquare size={14} aria-hidden="true" />现场沟通副驾</button>
       </div>
     </footer>

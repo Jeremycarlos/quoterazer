@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Clipboard, Download, X } from "lucide-react";
+import { Check, ChevronDown, Clipboard, Download, Search, X } from "lucide-react";
 import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES } from "../../data/samples";
 import type { AuditSampleKey, FinalAuditResult, Stage2Output, VehicleTier } from "@/types/audit";
 import {
@@ -97,14 +97,17 @@ export function Segments<T extends string>({ options, value, onChange, label }: 
   </div>;
 }
 
-export function CopyButton({ value, label = "复制", primary = false }: { value: string; label?: string; primary?: boolean }) {
+export function CopyButton({ value, label = "复制", primary = false, secondary = false }: {
+  value: string; label?: string; primary?: boolean; secondary?: boolean;
+}) {
   const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (feedback === "idle") return;
     const timer = window.setTimeout(() => setFeedback("idle"), 1900);
     return () => window.clearTimeout(timer);
   }, [feedback]);
-  return <button type="button" className={primary ? "ms-primary-btn" : "icon-pill-btn"} onClick={async () => {
+  const showIcon = primary || secondary;
+  return <button type="button" className={primary ? "ms-primary-btn" : secondary ? "ms-secondary-btn" : "icon-pill-btn"} onClick={async () => {
     try {
       await navigator.clipboard.writeText(value);
       setFeedback("copied");
@@ -112,7 +115,7 @@ export function CopyButton({ value, label = "复制", primary = false }: { value
       setFeedback("failed");
     }
   }}>
-    {primary && (feedback === "copied" ? <Check size={14} aria-hidden="true" /> :
+    {showIcon && (feedback === "copied" ? <Check size={14} aria-hidden="true" /> :
       feedback === "failed" ? <X size={14} aria-hidden="true" /> : <Clipboard size={14} aria-hidden="true" />)}
     <span aria-live="polite">{feedback === "copied" ? "已复制" : feedback === "failed" ? "复制失败，请长按文字复制" : label}</span>
   </button>;
@@ -147,9 +150,15 @@ function PriceLookupContent() {
   const rows = PRICE_BENCHMARKS.filter(item =>
     `${item.name} ${item.tip} ${item.tag}`.normalize("NFKC").toLowerCase().includes(normalized));
   return <>
-    <input type="search" className="qr-input mb-2.5" aria-label="搜索保养项目"
-      placeholder="搜项目名，如空调滤芯、积碳、刹车油…" value={query}
-      onChange={event => setQuery(event.target.value)} />
+    <div className="qr-search-wrap mb-2.5">
+      <Search size={14} aria-hidden="true" className="qr-search-icon" />
+      <input type="search" className="qr-input !pl-8 !pr-8" aria-label="搜索保养项目"
+        placeholder="搜项目名，如空调滤芯、积碳、刹车油…" value={query}
+        onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" className="qr-search-clear" aria-label="清空搜索" onClick={() => setQuery("")}>
+        <X size={13} aria-hidden="true" />
+      </button>}
+    </div>
     <div className="flex flex-col gap-2">
       {rows.map(item => <article key={item.name} className="qr-info">
         <div className="flex items-center justify-between gap-1.5">
@@ -342,14 +351,17 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
     <button type="submit" className="ms-primary-btn !mt-1">
       {pendingAudit ? "确认车况并开始 AI 审单" : editingLiveReport ? "保存并重新审单" : "保存车况"}
     </button>
-    {pendingAudit && <p className="text-[11px] text-[var(--ink-3)]">选择下方预设车况，将直接开始审查已上传的报价单。</p>}
-    {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
-      const sample = SAMPLE_META[key];
-      return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
-        onClick={() => onSave(sample.vehicleContext, key)}>
-        {sample.vehicle} · {sample.mileageText}（{sample.stageChip}）
-      </button>;
-    })}
+    {/* Only expose sample vehicle shortcuts on Home to prevent overwriting a real uploaded bill by mistake. */}
+    {!pendingAudit && !editingLiveReport && <>
+      <p className="mt-1 text-[11px] text-[var(--ink-3)]">或一键切换内置体验车况：</p>
+      {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
+        const sample = SAMPLE_META[key];
+        return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
+          onClick={() => onSave(sample.vehicleContext, key)}>
+          {sample.vehicle} · {sample.mileageText}（{sample.stageChip}）
+        </button>;
+      })}
+    </>}
   </form>;
 }
 
@@ -361,13 +373,21 @@ export function GarageSheet(props: GarageSheetProps) {
   </SheetFrame>;
 }
 
+const NO_LINE_START_PUNCT = /^[）)，。、：；！？》」』\)\.,:;!?]$/;
+
 function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
   const lines: string[] = [];
   let line = "";
   for (const glyph of text) {
     if (line && context.measureText(line + glyph).width > maxWidth) {
-      lines.push(line);
-      line = glyph;
+      if (NO_LINE_START_PUNCT.test(glyph) && line.length > 1) {
+        const carry = line.slice(-1);
+        lines.push(line.slice(0, -1));
+        line = carry + glyph;
+      } else {
+        lines.push(line);
+        line = glyph;
+      }
     } else line += glyph;
   }
   if (line) lines.push(line);
@@ -448,7 +468,7 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
     context.lineTo(254, 427);
     context.stroke();
     context.setLineDash([]);
-    draw("车牌 / 车主 / 手机号已脱敏 · 9:16 晒单", 449, "#94A3B8", 10);
+    draw("车牌 / 车主 / 手机号已脱敏 · QuoteRazor", 449, "#94A3B8", 10);
   }, [vehicle, mileage, stage, net, figures, summary.storeSavings, rows]);
 
   return <>
@@ -467,14 +487,14 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, "image/png");
-    }}><Download size={15} aria-hidden="true" />下载脱敏战报 PNG</button>
+    }}><Download size={15} aria-hidden="true" />保存脱敏战报</button>
     {exportFailed && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">无法导出战报，请重试。</p>}
-    <CopyButton primary value={`【4S 店保养防宰实录】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制小红书避坑晒单文案" />
+    <CopyButton secondary value={`【4S 店保养防宰实录】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制避坑晒单文案" />
   </>;
 }
 
 export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: SheetProps & PosterProps) {
-  return <SheetFrame {...sheet} title="9:16 脱敏防宰战报（适配小红书）">
+  return <SheetFrame {...sheet} title="脱敏防宰战报（适配小红书晒单）">
     {sheet.open && <SharePoster result={result} summary={summary} vehicleContext={vehicleContext} />}
   </SheetFrame>;
 }

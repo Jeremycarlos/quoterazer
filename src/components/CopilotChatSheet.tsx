@@ -16,7 +16,7 @@ interface ChatProps {
 }
 
 export function CopilotChatSheet({ summary, rebuttalCards, ...sheet }: SheetProps & ChatProps) {
-  return <SheetFrame {...sheet} title={summary ? "现场沟通副驾" : "4S 防宰反击副驾"}>
+  return <SheetFrame {...sheet} title={summary ? "现场沟通副驾" : "4S 防宰反击库"}>
     {sheet.open && <Conversation summary={summary} rebuttalCards={rebuttalCards} />}
   </SheetFrame>;
 }
@@ -40,13 +40,14 @@ function Conversation({ summary, rebuttalCards }: ChatProps) {
   }, [replies]);
 
   return <>
-    {summary ? <div className="qr-filter justify-between">
-      <span role="status" className="tabular rounded-full bg-[var(--verify-bg)] px-2 py-1 text-[11px] text-[var(--verify)]">
-        {teleprompterStatus(summary)}
-      </span>
-      <div role="group" aria-label="话术语气" className="flex gap-1">
-        {tones.map(([key, label]) => <button key={key} type="button" className="icon-pill-btn"
-          aria-pressed={tone === key} onClick={() => setTone(key)}>{label}</button>)}
+    {summary ? <div className="mb-2.5 space-y-2">
+      <div role="status" className="qr-chat-status tabular">{teleprompterStatus(summary)}</div>
+      <div className="qr-filter !mb-0 justify-between">
+        <span className="text-[11px] text-[var(--ink-3)]">选择开口语气</span>
+        <div role="group" aria-label="话术语气" className="flex gap-1.5">
+          {tones.map(([key, label]) => <button key={key} type="button" className="icon-pill-btn"
+            aria-pressed={tone === key} onClick={() => setTone(key)}>{label}</button>)}
+        </div>
       </div>
     </div> : <div className="qr-filter" role="group" aria-label="反击库分类">
       {categories.map(([key, label]) => <button key={key} type="button" className="icon-pill-btn"
@@ -78,6 +79,6 @@ function Conversation({ summary, rebuttalCards }: ChatProps) {
       {cards.map(card => <button type="button" key={card.advisorClaim}
         onClick={() => setReplies(previous => [...previous, card])}>{card.advisorClaim}</button>)}
     </div>
-    <p className="mt-2 text-[11px] text-[var(--ink-3)]">点击上方顾问常见话术即可 0 秒生成 1 句话反击 · 自定义追问将于下一阶段接入</p>
+    <p className="mt-2 text-[11px] text-[var(--ink-3)]">点选上方顾问常见话术，即刻生成带依据的反击回复</p>
   </>;
 }

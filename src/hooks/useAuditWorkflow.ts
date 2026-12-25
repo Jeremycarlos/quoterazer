@@ -174,7 +174,11 @@ export function useAuditWorkflow() {
   const activeResult = mismatch?.result ?? quote?.result ?? null;
   const review = mismatch?.review ?? quote?.review;
   const summary = useMemo(() => activeResult && review ? computeAuditSummary(activeResult, review) : null, [activeResult, review]);
-  const recentQuotes = useMemo(() => history.map(entry => entry.recent), [history]);
+  // Only surface real uploaded audits in "recent quotes" so built-in samples never duplicate on Home.
+  const recentQuotes = useMemo(
+    () => history.filter(entry => !entry.result.isSampleFallback && entry.pages.length > 0).map(entry => entry.recent),
+    [history],
+  );
 
   function showToast(message: string) {
     setToast({ message, id: ++toastSequence.current });
