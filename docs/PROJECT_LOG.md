@@ -34,7 +34,7 @@ flowchart LR
 | **Phase H · 真单走查 R2（缩放/预识/联动）** | `12-21` | 双端图片缩放与拖动、车系框统一 `36px`、`/api/audit/detect-vehicle` 预识别 + 防误关丢图、几何漂移降级护栏、动态提词器与反击库联动（`be78145`，TS `144/144`） | `main@be78145` · [ZoomControls.tsx](../src/components/ZoomControls.tsx) · [audit-review.ts](../src/lib/audit-review.ts) |
 | **Phase I · 真单走查 R3（架构减法 + 双 PR A/B）** | `12-22` — `12-23` | 公共底座砍冗余顶栏与「兜底模式」、合并纯前端对话流 `CopilotChatSheet`、精简拍单空态（`d67be79`，TS `159/159`）；并行开 **PR #1 无色框**（`748953b`）与 **PR #2 扫后作业帮式单框微调**（`9133196`）做 A/B 对比 | `main@d67be79` · [PR #1](https://github.com/Jeremycarlos/quoterazer/pull/1) · [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) |
 | **Phase J · 阿里云 OCR 像素极速链路破局** | `12-23` — `12-25` | 根治 VLM 框漂移与漏遮隐私：零外部 SDK 接入阿里云 OCR + 确定性像素脱敏 + 纯文本行号归组 + 倾角去偏 + `RecognizeGeneral` 反超切默认（`80a067d` → `33a6bdf`）；宝马 `44.7s→16.09s`（9/9 精准）、红旗 `42.0s→13.30s`（13/13 精准）；已按节奏 A 零冲突合入 `main@fbc437e` 并打标 `v1.2-ocr-fastpath`，全量 **334/334 PASS** | `main@fbc437e` · `v1.2-ocr-fastpath` · [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) |
-| **Phase K · 真单走查 R4 与待讨论计划** | `12-25`（当前） | 锁稳 `v1.2-ocr-fastpath` 基线后，聚焦 3 项竞品级交互打磨议题（替代原生白底校验气泡、对标作业帮极简化画布工具条/自动重识/空白取消高亮、相机优先拍单页），**先对齐方案决策树，再新开 UX 分支动工** | 见本日志「第九章（下一步计划）」 |
+| **Phase K · 走查 R4 移动端交互大改与 PWA 上线前收口** | `12-25`（当前） | 坚持 Next.js 移动 Web/PWA（放弃重资产 `.ipa`/SwiftUI 方案以保求职体验触达率），先产出可交互原型并经两轮收敛，在 `feat/mobile-ux-polish` 分支一次性完成 iOS PWA 壳体与安全区/防放大适配、零抖动暗黑表单校验、半屏极简画布 + 全屏「查看原图/4角拉框确认重识」、全屏作业帮拍单页 + 90° 旋转 + 按需打码；经两轮 Codex CLI 独立审查闭环 17 项隐患 + `393×852` 生产模式真机视口走查全 PASS，全量 **339/339 PASS** | `feat/mobile-ux-polish` · [README.md](../README.md) · [CaptureSheet.tsx](../src/components/CaptureSheet.tsx) · [SpatialReceiptCanvas.tsx](../src/components/SpatialReceiptCanvas.tsx) |
 
 ---
 
@@ -287,6 +287,20 @@ flowchart LR
 | **Next-2 · 审计原单画布极简重构（对标作业帮）** | 画布顶部 `[-] 100% [+] [重置] [重识此框] 可按住原单上下拖动` 工具栏过于冗杂；且点击选中某高亮框后，点击页面其他空白区域**不会取消高亮恢复默认态** | 学习作业帮极简沉浸式画布：① 删去 `可按住原单上下拖动` 文案、`重置` 与 `重识此框` 常驻按钮；② **拖动/调整识别框松手后自动触发局部重识**；③ 增加轻量化悬浮「查看原图」按钮；④ 修复点击空白处/画布外恢复未选中不高亮状态 | 拖拽松手后自动重识的防误触防抖策略与 API 成本控制（例如拖拽位移超过阈值才触发、或提供 0.5s 可取消/微调确认）、缩放手势是否保留双指/极简浮动控件、「查看原图」是否全屏无遮罩预览（隐私开关如何联动） |
 | **Next-3 · 相机优先的拍单界面大改（对标作业帮拍题页）** | 当前点击拍照弹出的是半屏模态框（需再二选一「直接拍照 / 相册选图」），不符合移动拍照类 App 肌肉记忆 | 对标作业帮拍题页：点击拍单直接拉起全屏取景拍照框（含参考网格线、引导文案、中央大快门、**左下角缩略图按钮进相册选图**、右上角「示例」） | **Web/PWA 真实技术边界权衡**：浏览器 `getUserMedia` 受 HTTPS/localhost 限制、首次需弹系统相机权限、iOS Safari 对闪光灯/对焦控制弱且桌面端无后置镜头；需讨论「真机优先 `getUserMedia` 全屏取景 + 权限拒绝/桌面无镜头优雅降级为系统拍照/相册」的分层实现与拍摄后端前涂抹的衔接流程 |
 | **Next-4 · 分支收口与文档同步** | PR #1 / PR #2 与 `.worktrees/` 已在 `v1.2-ocr-fastpath` 阶段收口完毕；对外文档数据待刷新 | **分支收口已完成**（PR #2 合入 `main@fbc437e`、PR #1 关闭、工作树清空）；待 Next-1 ~ Next-3 新开分支落地并复测双真单后，同步刷新 `README.md` 与 `INTERVIEW_PITCH.md` 中的 OCR 实测数据与新交互截图 | 确认 Next-1 ~ Next-3 是否拆分为单分支分步 PR，或合并为一个 `feat/ux-r4-polish` 分支分阶段验收 |
+
+### 9.2 方案 1 拍板与 `feat/mobile-ux-polish` 落地实录（`2026-12-25`）
+
+围绕「C 端 AI 产品经理实习投递」核心目标，明确放弃高成本且阻碍面试官 2 秒触达的 `.ipa` / SwiftUI / Capacitor 重写路线，锁定 **方案 1（Next.js 移动 Web/PWA 原生级打磨 → Vercel 公网 HTTPS 部署 → 真机扫码验收）**，先通过可交互原型完成两轮决策收敛，再于独立分支 `feat/mobile-ux-polish` 一次性落地并闭环验证：
+
+1. **方案 1 · iOS / 移动端真机级 PWA 底座**：新增 `src/app/manifest.ts`（`display: "standalone"`）与 180/192/512 PNG 法拉利红盾牌图标，在 `layout.tsx` 启用 `viewportFit: "cover"` 与 Apple WebApp 独立全屏元信息，动态同步深/浅双主题 `theme-color`；在 CSS 末尾补齐 `env(safe-area-inset-top/bottom)` 避让、`@media (pointer: coarse)` 表单 `16px` 防 Safari 自动放大、`overscroll-behavior: none`、原单 `touch-action: pan-y` 原生惯性滑屏及 `SheetFrame` `visualViewport` 软键盘顶起。
+2. **Next-1 · 零抖动暗黑表单校验（`UtilitySheets.tsx`）**：禁用原生 HTML5 白底气泡（`noValidate`）并移除 number 刺眼箭头，内嵌固定 `km`/`年` 单位，删去多余车龄胶囊；采用固定 `16px` 单行错误槽位（实测 `0px` 布局位移）与 `10.5px` 极短单行提示（`请填写里程` / `限 0–99 万 km` / `请填写车龄` / `限 0–30 年`），显式拒绝 `38500.5`、`-2` 等畸形值而非静默拼接。
+3. **Next-2 · 职责解耦的极简原单画布 + 全屏「查看原图 / 拉框确认重识」（`SpatialReceiptCanvas.tsx` & `DraggableAuditDrawer.tsx`）**：
+   * **95% 高频半屏路径**：彻底移除顶部 `.receipt-tools` 栏，统一焦点高亮为品牌红，点原单任意项立即弹起并居中定位底部卡片、点空白恢复不高亮；右下角改为 **100% 不透明实心纯黑高对比「查看原图」胶囊**（压在白纸黑字上依然清晰锐利）。
+   * **5% 精细纠错全屏路径**：吸收作业帮「大图拉框 → 确认重识」范式，将 `ReactCrop` 4 角拉框从局促半屏迁移至全屏原图弹窗（视野扩大 `2.5×`、0 误触、0 倒计时乱烧 API、自动居中目标行、继承隐私遮罩且支持一键切换，多页切页与降级态严格同步）。
+4. **Next-3 · 作业帮式全屏拍单页 + 90° 旋转 + 按需打码（`CaptureSheet.tsx` & `image-prep.ts`）**：点拍单直进全屏深色取景壳（手机端强制后置 `exact: "environment"` + `object-fit: contain` 所见即所得 + 系统原相机兜底；桌面端静默引导不开前置摄像头）；拍后直进 3 钮极简确认/续拍页（`重拍 / +续拍 / 去审单`），新增 **90° 旋转**（同步按比例旋转已涂抹笔迹防隐私丢失），手动打码默认收起按需展开，且准确区分「端前手动涂抹」与「展示侧尽力自动遮蔽」隐私边界。
+5. **双重门禁验收（全绿）**：
+   * **两轮独立 `codex exec review`（`gpt-6.3-astra`）**：第一轮揪出并修复 3 P1 + 5 P2 + 2 P3（旋转保打码、隐私文案校准、移动端安全区 CSS 层叠顺序、多页切页选框同步、畸形输入拒绝、触屏原生相机兜底、视频播放失败停轨、全屏弹窗 Tab 焦点陷阱等）；第二轮 0 P0/P1，顺手闭环全部 6 P2 + 1 P3（后置镜头 `exact`、`object-fit: contain`、缩放防 flex 收缩、全屏框选自动滚至居中、降级态派生退出、切换视图保焦点、遥测顶栏安全区）。
+   * **自动化与真机视口走查**：`tsc --noEmit` 0 错、`npm test` **`222/222` PASS**、Schema 1.0.0 PASS、`next build`（含 `/manifest.webmanifest`）零告警、`pytest` **`117/117` PASS**（合计 **`339/339` PASS**）；生产模式 `393×852` 移动端浏览器实测走通全链路（含 `bmw-test.jpg` 自动车况识别、实拍极简画布、悬浮查看原图、隐私遮罩切换、全屏 4 角框选与 `/manifest.webmanifest` 200），肉眼审图后进一步精简 `ReactCrop` 为 4 角柄消除窄行拥挤。
 
 ---
 

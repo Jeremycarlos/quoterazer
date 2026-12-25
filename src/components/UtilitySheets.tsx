@@ -16,40 +16,68 @@ export interface SheetProps {
   onClose: () => void;
 }
 
+export function trapDialogTabKey(event: KeyboardEvent<HTMLElement>, container: HTMLElement | null) {
+  if (event.key !== "Tab" || !container) return;
+  const controls = Array.from(container.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
+  )).filter(element => element.getClientRects().length > 0);
+  const target = event.shiftKey ? controls.at(-1) : controls[0];
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (target && (document.activeElement === edge || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    target.focus();
+  }
+}
+
 export function SheetFrame({
   open, onClose, title, closeLabel = "关闭", fromTop = false, dismissOnBackdrop = true, children,
 }: SheetProps & { title: string; closeLabel?: string; fromTop?: boolean; dismissOnBackdrop?: boolean; children: ReactNode }) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const [keyboardInset, setKeyboardInset] = useState(0);
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement;
+    const previous = typeof document === "undefined" ? null : document.activeElement;
     dismiss.current?.focus();
-    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+    return () => { if (typeof HTMLElement !== "undefined" && previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || fromTop || typeof window === "undefined") {
+      setKeyboardInset(0);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const updateInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    updateInset();
+    vv.addEventListener("resize", updateInset);
+    vv.addEventListener("scroll", updateInset);
+    return () => {
+      vv.removeEventListener("resize", updateInset);
+      vv.removeEventListener("scroll", updateInset);
+      setKeyboardInset(0);
+    };
+  }, [open, fromTop]);
 
   function handleKeys(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape") {
       event.stopPropagation();
       if (dismissOnBackdrop) onClose();
     }
-    if (event.key !== "Tab") return;
-    const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
-    ) ?? []).filter(element => element.getClientRects().length > 0);
-    const target = event.shiftKey ? controls.at(-1) : controls[0];
-    const edge = event.shiftKey ? controls[0] : controls.at(-1);
-    if (target && (document.activeElement === edge || !dialog.current?.contains(document.activeElement))) {
-      event.preventDefault();
-      target.focus();
-    }
+    trapDialogTabKey(event, dialog.current);
   }
 
   if (!open) return null;
-  return <div className={`sheet-mask open ${fromTop ? "qr-pm-mask" : ""}`} onClick={event => {
-    if (dismissOnBackdrop && event.target === event.currentTarget) onClose();
-  }}>
+  return <div className={`sheet-mask open ${fromTop ? "qr-pm-mask" : ""}`}
+    style={keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined}
+    onClick={event => {
+      if (dismissOnBackdrop && event.target === event.currentTarget) onClose();
+    }}>
     <section className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialog} onKeyDown={handleKeys}>
       <header className="ms-head">
         <h2 id={titleId}>{title}</h2>
@@ -162,38 +190,145 @@ function detectionStatus(vehicle?: DetectedVehicle) {
   return details ? `已自动识别：${details}（缺失项请确认或补填）` : "未能自动识别车况，请手动填写并确认。";
 }
 
+export const MAX_VEHICLE_MILEAGE_KM = 999_999;
+export const MAX_VEHICLE_AGE_YEARS = 30;
+
+export function validateVehicleInputs(mileageRaw: string, ageRaw: string): {
+  mileage?: string;
+  age?: string;
+  mileageKm?: number;
+  vehicleAgeYears?: number;
+} {
+  const mileageTrimmed = mileageRaw.normalize("NFKC").trim();
+  const ageTrimmed = ageRaw.normalize("NFKC").trim();
+  let mileage: string | undefined;
+  let age: string | undefined;
+  let mileageKm: number | undefined;
+  let vehicleAgeYears: number | undefined;
+
+  if (!mileageTrimmed) {
+    mileage = "请填写里程";
+  } else if (!/^\d+$/.test(mileageTrimmed)) {
+    mileage = "限 0–99 万 km";
+  } else {
+    const parsed = Number(mileageTrimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_VEHICLE_MILEAGE_KM) {
+      mileage = "限 0–99 万 km";
+    } else {
+      mileageKm = parsed;
+    }
+  }
+
+  if (!ageTrimmed) {
+    age = "请填写车龄";
+  } else if (!/^\d+(?:\.\d{1,2})?$/.test(ageTrimmed)) {
+    age = "限 0–30 年";
+  } else {
+    const parsed = Number(ageTrimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_VEHICLE_AGE_YEARS) {
+      age = "限 0–30 年";
+    } else {
+      vehicleAgeYears = parsed;
+    }
+  }
+
+  return { mileage, age, mileageKm, vehicleAgeYears };
+}
+
 function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, detectedVehicle }: GarageSheetProps) {
   // Undefined means untouched. Even a deliberately cleared field wins over a late prediction.
   const [editedName, setName] = useState<string>();
   const [editedMileage, setMileage] = useState<string>();
   const [editedAge, setAge] = useState<string>();
   const [editedTier, setTier] = useState<VehicleTier>();
+  const [touched, setTouched] = useState<{ mileage: boolean; age: boolean }>({ mileage: false, age: false });
+  const [submitted, setSubmitted] = useState(false);
+  const mileageInput = useRef<HTMLInputElement>(null);
+  const ageInput = useRef<HTMLInputElement>(null);
+  const mileageErrId = useId();
+  const ageErrId = useId();
+
   const name = editedName ?? detectedVehicle?.vehicleModelHint ?? vehicleContext.vehicleModelHint ?? "";
   const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (pendingAudit ? "" : vehicleContext.mileageKm));
   const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (pendingAudit ? "" : vehicleContext.vehicleAgeYears));
   const inferredTier = editedName !== undefined ? inferVehicleTierFromModel(editedName) : null;
   const tier = editedTier ?? inferredTier ?? detectedVehicle?.vehicleTier ?? vehicleContext.vehicleTier;
-  const draft = { ...vehicleContext, vehicleModelHint: name.trim() || undefined,
-    mileageKm: Number(mileage), vehicleAgeYears: Number(age), vehicleTier: tier };
-  const stage = stageLabels[previewMaintenanceStage(draft)];
+
+  const validation = validateVehicleInputs(mileage, age);
+  const showMileageError = Boolean((submitted || touched.mileage) && validation.mileage);
+  const showAgeError = Boolean((submitted || touched.age) && validation.age);
+  const canPreviewStage = validation.mileageKm !== undefined && validation.vehicleAgeYears !== undefined;
+  const stage = canPreviewStage
+    ? stageLabels[previewMaintenanceStage({
+      ...vehicleContext,
+      mileageKm: validation.mileageKm!,
+      vehicleAgeYears: validation.vehicleAgeYears!,
+      vehicleTier: tier,
+    })]
+    : "待补全车况";
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSave(draft);
+    setSubmitted(true);
+    if (validation.mileage) {
+      mileageInput.current?.focus();
+      return;
+    }
+    if (validation.age) {
+      ageInput.current?.focus();
+      return;
+    }
+    onSave({
+      ...vehicleContext,
+      vehicleModelHint: name.trim() || undefined,
+      mileageKm: validation.mileageKm!,
+      vehicleAgeYears: validation.vehicleAgeYears!,
+      vehicleTier: tier,
+    });
   }
 
-  return <form className="flex flex-col gap-2" onSubmit={save}>
+  return <form className="flex flex-col gap-2" noValidate onSubmit={save}>
     {pendingAudit && <div className="qr-info" role="status">{detectionStatus(detectedVehicle)}</div>}
     <label className="text-xs text-[var(--ink-2)]">车型
       <input className="qr-input mt-1" value={name} maxLength={120} placeholder="输入车型" onChange={event => setName(event.target.value)} />
     </label>
-    <div className="grid grid-cols-2 gap-2">
-      <label className="text-xs text-[var(--ink-2)]">里程（km）
-        <input className="qr-input mt-1" type="number" inputMode="numeric" min={0} step={1} required value={mileage} onChange={event => setMileage(event.target.value)} />
-      </label>
-      <label className="text-xs text-[var(--ink-2)]">车龄（年）
-        <input className="qr-input mt-1" type="number" inputMode="decimal" min={0} step="any" required value={age} onChange={event => setAge(event.target.value)} />
-      </label>
+    <div className="grid grid-cols-2 gap-2.5 items-start">
+      <div className="min-w-0">
+        <label className="block text-xs text-[var(--ink-2)]">里程
+          <span className="relative mt-1 block">
+            <input ref={mileageInput}
+              className={`qr-input tabular !pr-8 ${showMileageError ? "qr-input-error" : ""}`}
+              type="text" inputMode="numeric" autoComplete="off" placeholder="如 38500"
+              aria-invalid={showMileageError || undefined}
+              aria-describedby={showMileageError ? mileageErrId : undefined}
+              value={mileage}
+              onChange={event => setMileage(event.target.value)}
+              onBlur={() => setTouched(prev => prev.mileage ? prev : { ...prev, mileage: true })} />
+            <span className="qr-field-unit" aria-hidden="true">km</span>
+          </span>
+        </label>
+        <p id={mileageErrId} className="qr-field-err" role={showMileageError ? "alert" : undefined} aria-live="polite">
+          {showMileageError ? validation.mileage : ""}
+        </p>
+      </div>
+      <div className="min-w-0">
+        <label className="block text-xs text-[var(--ink-2)]">车龄
+          <span className="relative mt-1 block">
+            <input ref={ageInput}
+              className={`qr-input tabular !pr-7 ${showAgeError ? "qr-input-error" : ""}`}
+              type="text" inputMode="decimal" autoComplete="off" placeholder="如 3"
+              aria-invalid={showAgeError || undefined}
+              aria-describedby={showAgeError ? ageErrId : undefined}
+              value={age}
+              onChange={event => setAge(event.target.value)}
+              onBlur={() => setTouched(prev => prev.age ? prev : { ...prev, age: true })} />
+            <span className="qr-field-unit" aria-hidden="true">年</span>
+          </span>
+        </label>
+        <p id={ageErrId} className="qr-field-err" role={showAgeError ? "alert" : undefined} aria-live="polite">
+          {showAgeError ? validation.age : ""}
+        </p>
+      </div>
     </div>
     <label className="text-xs text-[var(--ink-2)]">车系档位
       <span className="relative mt-1 block">
@@ -203,7 +338,7 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
         <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)]" />
       </span>
     </label>
-    <span className="doc-stage self-start" role="status">当前节点 · {mileage !== "" && age !== "" && Number(mileage) >= 0 && Number(age) >= 0 ? stage : "待补全车况"}</span>
+    <span className="doc-stage self-start" role="status">当前节点 · {stage}</span>
     <button type="submit" className="ms-primary-btn !mt-1">
       {pendingAudit ? "确认车况并开始 AI 审单" : editingLiveReport ? "保存并重新审单" : "保存车况"}
     </button>

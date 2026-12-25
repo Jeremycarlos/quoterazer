@@ -25,8 +25,10 @@ import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
   CaptureSheet, computeAuditSummary, CopilotChatSheet, CopyButton, DraggableAuditDrawer, elements, GarageSheet,
-  LaserScanTransition, PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe, SpatialReceiptCanvas,
+  LaserScanTransition, OriginalReceiptModal, PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe,
+  rotateStroke90, SpatialReceiptCanvas, validateVehicleInputs,
 } from "./react-fixture.ts";
+import manifest from "../../app/manifest.ts";
 
 const { buildDynamicRebuttals, buildTeleprompterScript, inferVehicleTierFromModel, teleprompterStatus } = review;
 
@@ -135,19 +137,126 @@ test("box extraction reads the masked page, uses page-local pixels and retains i
   assert.deepEqual([partial.width, partial.height], [77, 32]);
 });
 
-test("capture shows only photo entry and optional passcode until a page is selected", () => {
-  const props = { open: true, onClose() {}, onSubmitPages() {} };
+test("garage form uses noValidate custom dark validation with short single-line errors and no age chips", t => {
+  assert.deepEqual(validateVehicleInputs("", ""), { mileage: "请填写里程", age: "请填写车龄", mileageKm: undefined, vehicleAgeYears: undefined });
+  assert.deepEqual(validateVehicleInputs("1000000", "31"), { mileage: "限 0–99 万 km", age: "限 0–30 年", mileageKm: undefined, vehicleAgeYears: undefined });
+  assert.deepEqual(validateVehicleInputs("３８５００", "２.５"), { mileage: undefined, age: undefined, mileageKm: 38500, vehicleAgeYears: 2.5 });
+  assert.deepEqual(validateVehicleInputs("0", "0"), { mileage: undefined, age: undefined, mileageKm: 0, vehicleAgeYears: 0 });
+
+  let saved: AuditRequest["vehicleContext"] | null = null;
+  const form = renderSheetProbe(t, () => GarageSheet({
+    open: true, pendingAudit: true, vehicleContext: vehicle,
+    detectedVehicle: { vehicleModelHint: "红旗 EQM5", mileageKm: 38500, vehicleTier: "new_energy_ev" },
+    onSave(next) { saved = next; }, onClose() {},
+  }));
+  const html = () => renderToStaticMarkup(form.current);
+  assert.match(html(), /<form[^>]*novalidate\b/i);
+  assert.doesNotMatch(html(), /type="number"|车龄一键快选|8年\+/);
+  assert.match(html(), />km<\/span>/);
+  assert.match(html(), />年<\/span>/);
+  assert.doesNotMatch(html(), /请填写车龄/);
+
+  const formNode = elements(form.current).find(node => node.type === "form")!;
+  act(() => formNode.props.onSubmit({ preventDefault() {} }));
+  assert.equal(saved, null);
+  assert.match(html(), /请填写车龄/);
+  assert.doesNotMatch(html(), /请填写里程/);
+
+  const ageInput = elements(form.current).filter(node => node.type === "input")[2]!;
+  // Malformed values like "-2" or decimal mileage must be rejected instead of silently stripped.
+  act(() => ageInput.props.onChange({ target: { value: "-2" } }));
+  assert.match(html(), /限 0–30 年/);
+  const mileageInput = elements(form.current).filter(node => node.type === "input")[1]!;
+  act(() => mileageInput.props.onChange({ target: { value: "38500.5" } }));
+  assert.match(html(), /限 0–99 万 km/);
+  act(() => elements(form.current).find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }));
+  assert.equal(saved, null);
+
+  act(() => mileageInput.props.onChange({ target: { value: "38500" } }));
+  act(() => ageInput.props.onChange({ target: { value: "3" } }));
+  assert.doesNotMatch(html(), /请填写车龄|限 0–30 年|限 0–99 万 km/);
+  act(() => elements(form.current).find(node => node.type === "form")!.props.onSubmit({ preventDefault() {} }));
+  assert.deepEqual(saved, { ...vehicle, vehicleModelHint: "红旗 EQM5", mileageKm: 38500, vehicleAgeYears: 3, vehicleTier: "new_energy_ev" });
+});
+
+test("rotateStroke90 rotates mask stroke coordinates clockwise with dimension scaling", () => {
+  const rotated = rotateStroke90({ width: 10, points: [{ x: 20, y: 30 }, { x: 80, y: 150 }] }, 100, 200, 200, 100);
+  assert.equal(rotated.width, 10);
+  assert.deepEqual(rotated.points, [{ x: 170, y: 20 }, { x: 50, y: 80 }]);
+});
+
+test("rotatePage90 rotates 90 degrees clockwise and swaps page dimensions", async t => {
+  const ops: unknown[][] = [];
+  const jpeg = "data:image/jpeg;base64,cm90";
+  Object.assign(globalThis, {
+    Image: class {
+      onload!: () => void;
+      set src(url: string) { this.url = url; this.onload(); }
+      url = "";
+      naturalWidth = 100;
+      naturalHeight = 200;
+    },
+    document: { createElement: () => ({
+      width: 0, height: 0,
+      getContext: () => ({
+        fillRect() {},
+        translate: (...args: unknown[]) => ops.push(["translate", ...args]),
+        rotate: (...args: unknown[]) => ops.push(["rotate", ...args]),
+        drawImage: (...args: unknown[]) => ops.push(["drawImage", ...args]),
+      }),
+      toDataURL: () => jpeg,
+    }) },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "document");
+    Reflect.deleteProperty(globalThis, "Image");
+  });
+  const rotated = await prep.rotatePage90(page);
+  assert.equal(rotated.width, 200);
+  assert.equal(rotated.height, 100);
+  assert.equal(rotated.dataUrl, jpeg);
+  assert.deepEqual(ops[0], ["translate", 200, 0]);
+  assert.deepEqual(ops[1], ["rotate", Math.PI / 2]);
+});
+
+test("capture uses full-screen camera viewfinder and collapses manual brush until requested", t => {
+  const props = { open: true, onClose() {}, onTrySample() {}, onSubmitPages() {} };
   const empty = renderToStaticMarkup(createElement(CaptureSheet, { ...props, passcodeRequired: true }));
-  assert.match(empty, /直接拍照/);
-  assert.match(empty, /相册选图（最多 3 页）/);
+  assert.match(empty, /qr-camera-overlay/);
+  assert.match(empty, /相册/);
+  assert.match(empty, /示例单/);
   assert.match(empty, /type="password"/);
-  assert.doesNotMatch(empty, /paper-sheet|保养预估单|<img|<canvas|画笔粗细|报价单缩放|开始 AI 审计|体验示例单|选择体验样单/);
-  const loaded = renderToStaticMarkup(createElement(CaptureSheet, { ...props, initialPages: [page] }));
-  assert.match(loaded, /待审计报价单第 1 页/);
-  assert.match(loaded, /画笔粗细/);
-  assert.match(loaded, /报价单缩放/);
-  assert.match(loaded, /开始 AI 审计/);
-  assert.doesNotMatch(loaded, /paper-sheet|体验示例单|选择体验样单|type="password"/);
+  assert.doesNotMatch(empty, /paper-sheet|保养预估单|<img|<canvas|画笔粗细|报价单缩放|去审单/);
+
+  const loaded = renderProbe(t, () => {
+    const wrapper = CaptureSheet({ ...props, initialPages: [page] })!;
+    return wrapper.type(wrapper.props);
+  });
+  const html = () => renderToStaticMarkup(loaded.current);
+  assert.match(html(), /待审计报价单第 1 页/);
+  assert.match(html(), /90°/);
+  assert.match(html(), /手动打码/);
+  assert.match(html(), /去审单/);
+  assert.doesNotMatch(html(), /画笔粗细|报价单缩放|paper-sheet|type="password"/);
+
+  const maskBtn = elements(loaded.current).find(node => node.type === "button" && node.props["aria-pressed"] === false &&
+    renderToStaticMarkup(node).includes("手动打码"))!;
+  act(() => maskBtn.props.onClick());
+  assert.match(html(), /完成打码/);
+  assert.match(html(), /涂抹画笔像素粗细/);
+  assert.match(html(), /报价单缩放/);
+});
+
+test("PWA manifest and mobile shell styles place safe-area insets and 16px anti-zoom after base selectors", () => {
+  const webManifest = manifest();
+  assert.equal(webManifest.display, "standalone");
+  assert.equal(webManifest.background_color, "#0E1014");
+  assert.equal(webManifest.icons?.length, 2);
+  const app = renderToStaticMarkup(createElement(QuoteRazorApp));
+  assert.match(app, /touch-action:\s*pan-y/);
+  assert.ok(app.lastIndexOf("env(safe-area-inset-top)") > app.lastIndexOf(".qr-stage .qr-cam-head"));
+  assert.ok(app.lastIndexOf("env(safe-area-inset-bottom)") > app.lastIndexOf(".qr-stage .report-dock"));
+  assert.ok(app.lastIndexOf("font-size: 16px") > app.lastIndexOf(".qr-stage .qr-input {"));
 });
 
 test("report vehicle meta opens editing and only the desktop demo controls fallback", t => {
@@ -235,53 +344,138 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   assertReply(chat.current, ev);
 });
 
-test("uploaded receipts keep muted low-confidence boxes, one focused crop and one inline action", t => {
+test("minimal half-screen receipt removes top toolbar, unifies focus highlight, clears on whitespace and opens original viewer", t => {
   const stage1 = structuredClone(SAMPLES.corolla.stage1);
   stage1.lineItems[0].boxConfidence = 0.2;
   stage1.lineItems[1].pageIndex = 1;
   const pages = [page, { ...page, id: "p1", pageIndex: 1 }];
-  let spotlightId: string | null = null, rechecked = "";
-  const props = { drawerHeight: 0, stage1, pages, items: computeAuditSummary(SAMPLES.corolla).items,
-    onSpotlight(id: string) { spotlightId = id; }, onRecheckItem(id: string) { rechecked = id; } };
+  let spotlightId: string | null = null;
+  let cleared = 0;
+  let opened: [string | undefined, string | null | undefined] | null = null;
+  const props = {
+    drawerHeight: 120, stage1, pages, items: computeAuditSummary(SAMPLES.corolla).items,
+    onSpotlight(id: string) { spotlightId = id; },
+    onClearSpotlight() { cleared++; spotlightId = null; },
+    onOpenOriginal(mode?: "view" | "crop", itemId?: string | null) { opened = [mode, itemId]; },
+  };
   const canvas = renderProbe(t, () => SpatialReceiptCanvas({ ...props, spotlightId }));
   const html = () => renderToStaticMarkup(canvas.current);
   assert.equal(html().match(/qr-box-muted/g)?.length, 5);
-  assert.doesNotMatch(html(), /ReactCrop|重识此框|叠框|降级/);
+  assert.doesNotMatch(html(), /receipt-tools|ReactCrop|重识此框|可按住原单上下拖动|报价单缩放/);
+  assert.match(html(), /qr-view-original-btn/);
+  assert.match(html(), /查看原图/);
+
   const box = elements(canvas.current).find(node => node.props["data-pid"] === "c2")!;
-  act(() => box.props.onClick());
+  act(() => box.props.onClick({ stopPropagation() {} }));
   assert.equal(spotlightId, "c2");
   canvas.render();
   const focused = html();
   assert.equal(focused.match(/qr-box-muted/g)?.length, 4);
-  assert.equal(focused.match(/ReactCrop__crop-selection/g)?.length, 1);
-  assert.match(focused, /data-page="1".*qr-active-crop.*#2/);
+  assert.equal(focused.match(/qr-box-focus/g)?.length, 1);
+  assert.match(focused, /data-page="1".*qr-box-focus.*#2/);
   assert.match(focused, /qr-pii/);
-  const bars = elements(canvas.current).filter(node => node.props.className?.startsWith("receipt-tools"));
-  assert.equal(bars.length, 1);
-  assert.doesNotMatch(bars[0].props.className, /\bflex-wrap\b/);
-  assert.equal(focused.match(/重识此框/g)?.length, 1);
-  clickButton(bars[0], "重识此框");
-  assert.equal(rechecked, "c2");
-  const busy = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, recheckingItemId: "c2", maskPii: false }));
-  assert.match(busy, /disabled=""[^>]*>重识中…/);
-  assert.doesNotMatch(busy, /qr-pii/);
-  const demo = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId, fallbackMode: true }));
-  assert.match(demo, /低置信降级演示：识别置信度偏低时，请放大原单人工核对每项金额。/);
-  assert.doesNotMatch(demo, /ReactCrop|重识此框/);
+
+  const region = elements(canvas.current).find(node => node.props.role === "region")!;
+  act(() => region.props.onClick({ target: { closest: () => null } }));
+  assert.equal(cleared, 1);
+  assert.equal(spotlightId, null);
+  canvas.render();
+
+  const viewBtn = elements(canvas.current).find(node => node.props.className === "qr-view-original-btn")!;
+  act(() => viewBtn.props.onClick());
+  assert.deepEqual(opened, ["view", null]);
+
+  const demo = renderToStaticMarkup(createElement(SpatialReceiptCanvas, { ...props, spotlightId: "c2", fallbackMode: true }));
+  assert.match(demo, /低置信降级演示：识别置信度偏低时，请点击右下角「查看原图」放大人工核对每项金额。/);
+  assert.doesNotMatch(demo, /qr-box-focus|ReactCrop/);
+
+  const sampleDemo = renderToStaticMarkup(createElement(SpatialReceiptCanvas, {
+    drawerHeight: 120, sampleKey: "corolla", spotlightId: "c2", fallbackMode: true,
+  }));
+  assert.match(sampleDemo, /低置信降级演示：识别置信度偏低时，请核对原单每项金额。/);
+  assert.doesNotMatch(sampleDemo, /查看原图/);
 });
 
-test("crop nudges retain fractional percentages and publish only integer boxes", t => {
+test("multi-page original viewer clears crop selection on pages without recognized rows and exits crop on fallback", t => {
+  const pages = [page, { ...page, id: "p1", pageIndex: 1 }];
+  let rechecks = 0;
+  let fallbackMode = false;
+  const modal = renderProbe(t, () => {
+    const wrapper = OriginalReceiptModal({
+      open: true, initialMode: "crop", initialItemId: "c2",
+      pages, stage1: SAMPLES.corolla.stage1, defaultMaskPii: true, fallbackMode,
+      onAdjustBox() {}, onRecheckItem: async () => { rechecks++; return true; }, onClose() {},
+    })!;
+    return wrapper.type(wrapper.props);
+  });
+  const html = () => renderToStaticMarkup(modal.current);
+  assert.match(html(), /确认重识 #2/);
+  const page2Btn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("第 2 页"))!;
+  act(() => page2Btn.props.onClick());
+  assert.match(html(), /当前页暂无可框选的识别项/);
+  assert.match(html(), /disabled=""[^>]*>本页无可重识项/);
+  assert.doesNotMatch(html(), /ReactCrop__crop-selection/);
+
+  const page1Btn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("第 1 页"))!;
+  act(() => page1Btn.props.onClick());
+  assert.match(html(), /ReactCrop__crop-selection/);
+  fallbackMode = true;
+  modal.render();
+  assert.doesNotMatch(html(), /ReactCrop__crop-selection|确认重识/);
+  assert.equal(rechecks, 0);
+});
+
+test("full-screen original viewer inherits privacy mask, switches to crop mode, preserves fractional nudges and confirms recheck", async t => {
   const adjustments: unknown[] = [];
-  const canvas = renderProbe(t, () => elements(SpatialReceiptCanvas({
-    drawerHeight: 0, pages: [page], stage1: SAMPLES.corolla.stage1, spotlightId: "c2",
-    onAdjustBox: (...args) => adjustments.push(args),
-  })));
-  const crop = () => canvas.current.find(node => node.props.crop)?.props;
-  assert.ok(crop());
+  let rechecked = "";
+  let closed = 0;
+  let mode: "view" | "crop" = "view";
+  let recheckingItemId: string | null = null;
+  const modal = renderProbe(t, () => {
+    const wrapper = OriginalReceiptModal({
+      open: true, initialMode: mode, initialItemId: "c2",
+      pages: [page], stage1: SAMPLES.corolla.stage1, defaultMaskPii: true,
+      recheckingItemId,
+      onAdjustBox: (...args) => adjustments.push(args),
+      onRecheckItem: async id => { rechecked = id; return true; },
+      onClose: () => { closed++; },
+    })!;
+    return wrapper.type(wrapper.props);
+  });
+  const html = () => renderToStaticMarkup(modal.current);
+  assert.match(html(), /隐私已遮/);
+  assert.match(html(), /qr-pii/);
+  assert.doesNotMatch(html(), /ReactCrop/);
+
+  const maskBtn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("隐私已遮"))!;
+  act(() => maskBtn.props.onClick());
+  assert.match(html(), /显示原字/);
+  assert.doesNotMatch(html(), /qr-pii/);
+
+  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("框选重识"))!;
+  act(() => enterCrop.props.onClick());
+  assert.match(html(), /ReactCrop__crop-selection/);
+  assert.match(html(), /确认重识 #2/);
+
+  const cropNode = () => elements(modal.current).find(node => node.props.crop)!.props;
   const percent = { unit: "%", x: 1.0123, y: 30.034, width: 93, height: 4.05 };
-  act(() => crop().onChange({}, percent));
-  assert.deepEqual(crop().crop, percent);
+  act(() => cropNode().onChange({}, percent));
+  assert.deepEqual(cropNode().crop, percent);
   assert.deepEqual(adjustments, [["c2", [300, 10, 341, 940]]]);
+
+  const confirmBtn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("确认重识 #2"))!;
+  await act(async () => { await confirmBtn.props.onClick(); });
+  assert.equal(rechecked, "c2");
+  assert.equal(closed, 1);
+
+  mode = "crop";
+  recheckingItemId = "c2";
+  const busy = renderToStaticMarkup(createElement(OriginalReceiptModal, {
+    open: true, initialMode: mode, initialItemId: "c2",
+    pages: [page], stage1: SAMPLES.corolla.stage1, defaultMaskPii: false,
+    recheckingItemId, onAdjustBox() {}, onRecheckItem() {}, onClose() {},
+  }));
+  assert.match(busy, /disabled=""[^>]*>重识中…/);
 });
 
 test("sample paper has neutral keyboard buttons and highlights just the selected row", () => {

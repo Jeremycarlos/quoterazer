@@ -94,6 +94,7 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
 
     <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} initialPages={pendingPages}
       passcodeRequired={showPasscodePrompt} demoPasscode={demoPasscode} onDemoPasscodeChange={setDemoPasscode}
+      onTrySample={() => { workflow.closeCapture(); startSampleAudit(sampleKey); }}
       onSubmitPages={startLiveAudit} />
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />
     <PriceLookupSheet open={activeUtility === "price"} onClose={closeUtility} />
