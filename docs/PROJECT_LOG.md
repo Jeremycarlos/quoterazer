@@ -33,8 +33,8 @@ flowchart LR
 | **Phase G · 真单走查 R1（可用性破冰）** | `12-17` — `12-18` | 首次以真实宝马 X3 折叠 4S 单 + 红旗 EQM5 13 行维修单实测，解决画笔过粗、维修单误拒、层级负券单超时与入口冗杂（`8dfd0a7`，TS `110/110`） | `main@8dfd0a7` · [CaptureSheet.tsx](../src/components/CaptureSheet.tsx) · [stage1.ts](../src/prompts/stage1.ts) |
 | **Phase H · 真单走查 R2（缩放/预识/联动）** | `12-21` | 双端图片缩放与拖动、车系框统一 `36px`、`/api/audit/detect-vehicle` 预识别 + 防误关丢图、几何漂移降级护栏、动态提词器与反击库联动（`be78145`，TS `144/144`） | `main@be78145` · [ZoomControls.tsx](../src/components/ZoomControls.tsx) · [audit-review.ts](../src/lib/audit-review.ts) |
 | **Phase I · 真单走查 R3（架构减法 + 双 PR A/B）** | `12-22` — `12-23` | 公共底座砍冗余顶栏与「兜底模式」、合并纯前端对话流 `CopilotChatSheet`、精简拍单空态（`d67be79`，TS `159/159`）；并行开 **PR #1 无色框**（`748953b`）与 **PR #2 扫后作业帮式单框微调**（`9133196`）做 A/B 对比 | `main@d67be79` · [PR #1](https://github.com/Jeremycarlos/quoterazer/pull/1) · [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) |
-| **Phase J · 阿里云 OCR 像素极速链路破局** | `12-23` — `12-24` | 根治 VLM 框漂移与漏遮隐私：零外部 SDK 接入阿里云 OCR + 确定性像素脱敏 + 纯文本行号归组 + 倾角去偏 + `RecognizeGeneral` 反超切默认（`80a067d` → `33a6bdf`）；宝马 `44.7s→16.09s`（9/9 精准）、红旗 `42.0s→13.30s`（13/13 精准），全量 **334/334 PASS** | `pr/zuoyebang-crop-box@33a6bdf` · [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) |
-| **Phase K · 真单走查 R4 与待讨论计划** | `12-25`（当前） | 实测 PR #2 最新版后识别出 3 项竞品级交互打磨议题（替代原生白底校验气泡、对标作业帮极简化画布工具条/自动重识/空白取消高亮、相机优先拍单页），**暂不动代码，先对齐方案再实施** | 见本日志「第九章（下一步计划）」 |
+| **Phase J · 阿里云 OCR 像素极速链路破局** | `12-23` — `12-25` | 根治 VLM 框漂移与漏遮隐私：零外部 SDK 接入阿里云 OCR + 确定性像素脱敏 + 纯文本行号归组 + 倾角去偏 + `RecognizeGeneral` 反超切默认（`80a067d` → `33a6bdf`）；宝马 `44.7s→16.09s`（9/9 精准）、红旗 `42.0s→13.30s`（13/13 精准）；已按节奏 A 零冲突合入 `main@fbc437e` 并打标 `v1.2-ocr-fastpath`，全量 **334/334 PASS** | `main@fbc437e` · `v1.2-ocr-fastpath` · [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) |
+| **Phase K · 真单走查 R4 与待讨论计划** | `12-25`（当前） | 锁稳 `v1.2-ocr-fastpath` 基线后，聚焦 3 项竞品级交互打磨议题（替代原生白底校验气泡、对标作业帮极简化画布工具条/自动重识/空白取消高亮、相机优先拍单页），**先对齐方案决策树，再新开 UX 分支动工** | 见本日志「第九章（下一步计划）」 |
 
 ---
 
@@ -266,6 +266,13 @@ flowchart LR
 
 * **当前自动化防线基线（PR #2 `33a6bdf`）**：TS 单测 **`217/217` PASS**、`tsc --noEmit` 0 错误、Schema 1.0.0 校验 PASS、Python 指标单测 **`117/117` PASS**（合计 **334/334 PASS**）。
 
+### 8.5 节奏 A 收口：PR #2 合入 `main` 与里程碑 Tag `v1.2-ocr-fastpath`（`2026-12-25`）
+
+按「先锁稳 OCR 极速基线、再新开分支打磨 UX」的节奏 A 完成主干收口（未触碰任何 R4 UX 代码）：
+* **合入与依赖补齐**：在 `main` 上执行 `git merge --no-ff pr/zuoyebang-crop-box`（零冲突生成合入提交 **`fbc437e`**，含 22 个文件变更），根目录运行 `npm install` 补齐 `react-image-crop` 至主仓库 `node_modules`。
+* **`main` 主干全量回归全绿**：`npm test` **`217/217` PASS**、`npm run typecheck` **0 错误**、`node scripts/export_schema.mjs --check` **Schema 1.0.0 PASS**、`.venv/bin/pytest -q eval/tests/test_metrics.py` **`117/117` PASS**（合计 **334/334 PASS**）。
+* **远端里程碑与分支/工作树归档**：推送 `main` 至 `origin/main` 并打标推送 **`v1.2-ocr-fastpath`**；确认 [PR #2](https://github.com/Jeremycarlos/quoterazer/pull/2) 状态转为 **`MERGED`**；附 A/B 淘汰说明关闭 [PR #1](https://github.com/Jeremycarlos/quoterazer/pull/1)（`CLOSED`）；彻底移除 `.worktrees/pr-no-color-boxes` 与 `.worktrees/pr-zuoyebang-crop-box` 及本地/远程两条实验分支，主仓库工作区与 `.env.local` 完好无损。
+
 ---
 
 ## 九、阶段八：真单走查 Round 4 发现与下一步计划（`2026-12-25`，待研讨共识后实施）
@@ -279,7 +286,7 @@ flowchart LR
 | **Next-1 · 暗黑表单校验体系重构** | `修改车况并重新审单` 弹窗中留空点提交触发浏览器原生白底橙标 `请填写此字段。` 气泡与刺眼白底微调箭头，在暗色界面极其突兀 | 禁用原生 HTML5 校验气泡（`noValidate`），改用暗色系自适应自定义校验（错误态红框 + 行内轻提示 + 输入即消错 + 隐藏 number 原生箭头），对标途虎/懂车帝/支付宝规范 | 校验时机（提交触发 vs 失焦触发）、按钮是否前置置灰、缺失字段是否允许用智能默认或快捷胶囊一键补填（如“车龄选 1/2/3/5 年”） |
 | **Next-2 · 审计原单画布极简重构（对标作业帮）** | 画布顶部 `[-] 100% [+] [重置] [重识此框] 可按住原单上下拖动` 工具栏过于冗杂；且点击选中某高亮框后，点击页面其他空白区域**不会取消高亮恢复默认态** | 学习作业帮极简沉浸式画布：① 删去 `可按住原单上下拖动` 文案、`重置` 与 `重识此框` 常驻按钮；② **拖动/调整识别框松手后自动触发局部重识**；③ 增加轻量化悬浮「查看原图」按钮；④ 修复点击空白处/画布外恢复未选中不高亮状态 | 拖拽松手后自动重识的防误触防抖策略与 API 成本控制（例如拖拽位移超过阈值才触发、或提供 0.5s 可取消/微调确认）、缩放手势是否保留双指/极简浮动控件、「查看原图」是否全屏无遮罩预览（隐私开关如何联动） |
 | **Next-3 · 相机优先的拍单界面大改（对标作业帮拍题页）** | 当前点击拍照弹出的是半屏模态框（需再二选一「直接拍照 / 相册选图」），不符合移动拍照类 App 肌肉记忆 | 对标作业帮拍题页：点击拍单直接拉起全屏取景拍照框（含参考网格线、引导文案、中央大快门、**左下角缩略图按钮进相册选图**、右上角「示例」） | **Web/PWA 真实技术边界权衡**：浏览器 `getUserMedia` 受 HTTPS/localhost 限制、首次需弹系统相机权限、iOS Safari 对闪光灯/对焦控制弱且桌面端无后置镜头；需讨论「真机优先 `getUserMedia` 全屏取景 + 权限拒绝/桌面无镜头优雅降级为系统拍照/相册」的分层实现与拍摄后端前涂抹的衔接流程 |
-| **Next-4 · 分支收口与真机验证** | PR #1 与 PR #2 仍处于双分支并存状态 | 完成 Next-1 ~ Next-3（或敲定分期节奏）并复测双真单后，将 **PR #2 正式合入 `main`**、关闭 PR #1、清理 `.worktrees/`，并同步更新 `README.md` / `INTERVIEW_PITCH.md` 中的 OCR 实测新数据 | 决定是「先合入当前已验证的 PR #2 锁稳基线，再新开 UX 迭代分支做 Next-1~3」，还是「在 PR #2 内继续做完再合入」 |
+| **Next-4 · 分支收口与文档同步** | PR #1 / PR #2 与 `.worktrees/` 已在 `v1.2-ocr-fastpath` 阶段收口完毕；对外文档数据待刷新 | **分支收口已完成**（PR #2 合入 `main@fbc437e`、PR #1 关闭、工作树清空）；待 Next-1 ~ Next-3 新开分支落地并复测双真单后，同步刷新 `README.md` 与 `INTERVIEW_PITCH.md` 中的 OCR 实测数据与新交互截图 | 确认 Next-1 ~ Next-3 是否拆分为单分支分步 PR，或合并为一个 `feat/ux-r4-polish` 分支分阶段验收 |
 
 ---
 
