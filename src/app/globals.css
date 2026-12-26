@@ -4,6 +4,7 @@
 
 /* Default: Ferrari Scuderia Carbon & Rosso Corsa */
 :root, [data-theme="ferrari"] {
+  color-scheme: dark;
   --bg-stage: #14161A;
   --bg-app: #0E1014;
   --bg-surface: #171A21;
@@ -44,6 +45,7 @@
 
 /* Daylight High-Contrast Mode: Porsche GT Silver & Metallic Red Line (no cheap pink tint!) */
 [data-theme="porsche"] {
+  color-scheme: light;
   --bg-stage: #D8DDE5;
   --bg-app: #EFEFEF;
   --bg-surface: #FFFFFF;
@@ -83,3 +85,8 @@
 }
 
 .tabular { font-variant-numeric: tabular-nums; }
+
+html, body {
+  background: var(--bg-app);
+  overscroll-behavior: none;
+}

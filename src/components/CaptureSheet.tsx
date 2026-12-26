@@ -1,9 +1,12 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type PointerEvent } from "react";
-import { Camera, Image as ImageIcon, Trash2, Undo2 } from "lucide-react";
-import { applyMaskStrokesToPage, MAX_UPLOAD_PAGES, prepareUploadFiles, type PreparedPage } from "@/lib/image-prep";
-import { SheetFrame, type SheetProps } from "./UtilitySheets";
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { Camera, ChevronLeft, Eraser, Image as ImageIcon, Plus, RotateCw, Trash2, Undo2, Upload, X } from "lucide-react";
+import {
+  applyMaskStrokesToPage, captureVideoFrameToPage, MAX_UPLOAD_PAGES, prepareImageFile,
+  prepareUploadFiles, rotatePage90, type PreparedPage,
+} from "@/lib/image-prep";
+import { trapDialogTabKey, type SheetProps } from "./UtilitySheets";
 import { ZoomControls, ZOOM_STEP } from "./ZoomControls";
 
 export interface CaptureSheetProps extends SheetProps {
@@ -11,14 +14,32 @@ export interface CaptureSheetProps extends SheetProps {
   passcodeRequired?: boolean;
   demoPasscode?: string;
   onDemoPasscodeChange?: (value: string) => void;
+  onTrySample?: () => void;
   onSubmitPages: (pages: PreparedPage[]) => void | Promise<void>;
 }
 
 type Point = { x: number; y: number };
 type Stroke = { points: Point[]; width: number };
+type CameraStatus = "desktop" | "starting" | "live" | "native_only";
+
 const brushPresets = [["细", 6], ["中", 12], ["粗", 22]] as const;
 const emptyStrokes: Stroke[] = [];
 const MAX_ZOOM = 3;
+
+export function rotateStroke90(
+  stroke: Stroke, oldWidth: number, oldHeight: number, newWidth: number, newHeight: number,
+): Stroke {
+  const scaleX = oldHeight > 0 ? newWidth / oldHeight : 1;
+  const scaleY = oldWidth > 0 ? newHeight / oldWidth : 1;
+  const scaleW = (scaleX + scaleY) / 2;
+  return {
+    width: Math.max(1, stroke.width * scaleW),
+    points: stroke.points.map(point => ({
+      x: (oldHeight - point.y) * scaleX,
+      y: point.x * scaleY,
+    })),
+  };
+}
 
 function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, start = 0) {
   const point = stroke.points[start];
@@ -39,25 +60,43 @@ function paintStroke(context: CanvasRenderingContext2D, stroke: Stroke, start = 
   context.stroke();
 }
 
-export function CaptureSheet(props: CaptureSheetProps) {
-  return <SheetFrame open={props.open} onClose={props.onClose} closeLabel="取消"
-    title="拍单 / 选图 · 端前涂抹隐私">
-    {props.open && <CaptureContent {...props} />}
-  </SheetFrame>;
+function isCoarsePointerDevice(): boolean {
+  if (typeof window === "undefined") return false;
+  return window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
 }
 
-function CaptureContent({
-  passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange, initialPages = [], onSubmitPages,
+function canAttemptLiveRearCamera(): boolean {
+  if (!isCoarsePointerDevice() || typeof navigator === "undefined") return false;
+  return Boolean(navigator.mediaDevices?.getUserMedia);
+}
+
+export function CaptureSheet(props: CaptureSheetProps) {
+  if (!props.open) return null;
+  return <CaptureFullscreen {...props} />;
+}
+
+function CaptureFullscreen({
+  onClose, passcodeRequired = false, demoPasscode = "", onDemoPasscodeChange,
+  initialPages = [], onTrySample, onSubmitPages,
 }: CaptureSheetProps) {
   const [pages, setPages] = useState(initialPages);
   const [activeId, setActiveId] = useState<string | undefined>(initialPages[0]?.id);
+  const [view, setView] = useState<"viewfinder" | "confirm">(initialPages.length > 0 ? "confirm" : "viewfinder");
+  const [cameraStatus, setCameraStatus] = useState<CameraStatus>("desktop");
+  const [shutterFlash, setShutterFlash] = useState(false);
+  const [dragOver, setDragOver] = useState(false);
+  const [maskMode, setMaskMode] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [dragMode, setDragMode] = useState(false);
-  const canPan = zoom > 1 && dragMode;
   const [brushes, setBrushes] = useState<Record<string, Stroke[]>>({});
   const [brushSize, setBrushSize] = useState(10);
-  const [busy, setBusy] = useState<"loading" | "submitting" | null>(null);
+  const [busy, setBusy] = useState<"loading" | "rotating" | "submitting" | null>(null);
   const [error, setError] = useState("");
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const pickerInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -66,35 +105,102 @@ function CaptureContent({
   const pending = useRef(false);
   const mounted = useRef(false);
   const liveStroke = useRef<{ pointerId: number; pageId: string; stroke: Stroke } | null>(null);
-  const active = pages.find(page => page.id === activeId);
-  const activeStrokes = (activeId && brushes[activeId]) || emptyStrokes;
+
+  const active = pages.find(page => page.id === activeId) ?? pages[0];
+  const activeStrokes = (active && brushes[active.id]) || emptyStrokes;
   const maxed = pages.length >= MAX_UPLOAD_PAGES;
+  const canPan = maskMode && zoom > 1 && dragMode;
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    const previous = typeof document === "undefined" ? null : document.activeElement;
+    return () => {
+      mounted.current = false;
+      if (typeof HTMLElement !== "undefined" && previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
   }, []);
 
   useEffect(() => {
+    closeRef.current?.focus();
+  }, [view]);
+
+  // Manage live rear camera stream strictly on touch/coarse devices while retaining native camera capture fallback.
+  useEffect(() => {
+    function stopStream() {
+      streamRef.current?.getTracks().forEach(track => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
+    }
+
+    if (view !== "viewfinder") {
+      stopStream();
+      return;
+    }
+    if (!isCoarsePointerDevice()) {
+      stopStream();
+      setCameraStatus("desktop");
+      return;
+    }
+    if (!canAttemptLiveRearCamera()) {
+      stopStream();
+      setCameraStatus("native_only");
+      return;
+    }
+
+    let cancelled = false;
+    setCameraStatus("starting");
+
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: {
+            facingMode: { exact: "environment" },
+            width: { ideal: 2560 },
+            height: { ideal: 1920 },
+          },
+        });
+        if (cancelled) {
+          stream.getTracks().forEach(track => track.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (!videoRef.current) throw new Error("Camera preview element unavailable");
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+        if (!cancelled) setCameraStatus("live");
+      } catch {
+        stopStream();
+        if (!cancelled) setCameraStatus("native_only");
+      }
+    }
+
+    void startCamera();
+    return () => {
+      cancelled = true;
+      stopStream();
+    };
+  }, [view]);
+
+  useEffect(() => {
     const layer = viewport.current;
-    if (!layer) return;
+    if (!layer || !maskMode) return;
     function wheel(event: WheelEvent) {
       if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
       event.preventDefault();
       if (liveStroke.current || pan.current) return;
       setZoom(value => Math.min(MAX_ZOOM, Math.max(1, value - Math.sign(event.deltaY) * ZOOM_STEP)));
     }
-    // React's delegated wheel listener is passive and cannot suppress browser zoom.
     layer.addEventListener("wheel", wheel, { passive: false });
     return () => layer.removeEventListener("wheel", wheel);
-  }, [activeId]);
+  }, [active?.id, maskMode]);
 
   useLayoutEffect(() => {
     pan.current = null;
     setZoom(1);
     setDragMode(false);
     viewport.current?.scrollTo({ top: 0, left: 0 });
-  }, [activeId]);
+  }, [active?.id, maskMode]);
 
   useLayoutEffect(() => {
     const surface = canvas.current;
@@ -103,11 +209,9 @@ function CaptureContent({
     if (!surface || !context) return;
     context.clearRect(0, 0, surface.width, surface.height);
     activeStrokes.forEach(stroke => paintStroke(context, stroke));
-  }, [activeId, activeStrokes]);
+  }, [active?.id, active?.width, active?.height, activeStrokes, view]);
 
-  async function selectFiles(event: ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(event.currentTarget.files ?? []);
-    event.currentTarget.value = "";
+  async function ingestFiles(files: File[]) {
     if (pending.current || !files.length || maxed) return;
     if (files.some(file => file.type === "application/pdf" || /\.pdf$/i.test(file.name))) {
       setError("初版暂不支持 PDF 上传，请直接拍照或选择报价单照片/截图。");
@@ -121,6 +225,8 @@ function CaptureContent({
       if (!mounted.current || !added.length) return;
       setPages(previous => [...previous, ...added]);
       setActiveId(added[0].id);
+      setMaskMode(false);
+      setView("confirm");
     } catch (cause) {
       if (mounted.current) {
         setError(cause instanceof Error && /[\u4E00-\u9FFF]/.test(cause.message) ? cause.message
@@ -132,18 +238,101 @@ function CaptureContent({
     }
   }
 
-  function removePage() {
-    if (!activeId) return;
+  function selectFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.currentTarget.files ?? []);
+    event.currentTarget.value = "";
+    void ingestFiles(files);
+  }
+
+  async function handleShutter() {
+    if (busy !== null || maxed) return;
+    if (cameraStatus !== "live" || !videoRef.current) {
+      if (cameraStatus === "native_only" || cameraStatus === "starting") cameraInput.current?.click();
+      else pickerInput.current?.click();
+      return;
+    }
+    pending.current = true;
+    setBusy("loading");
     setError("");
-    const index = pages.findIndex(page => page.id === activeId);
-    const remaining = pages.filter(page => page.id !== activeId).map((page, pageIndex) => ({ ...page, pageIndex }));
+    setShutterFlash(true);
+    window.setTimeout(() => { if (mounted.current) setShutterFlash(false); }, 200);
+    try {
+      const track = streamRef.current?.getVideoTracks()[0];
+      const ImageCaptureCtor = (globalThis as { ImageCapture?: new (t: MediaStreamTrack) => { takePhoto?: () => Promise<Blob> } }).ImageCapture;
+      let captured: PreparedPage | undefined;
+      if (track && ImageCaptureCtor) {
+        try {
+          const cap = new ImageCaptureCtor(track);
+          if (cap.takePhoto) {
+            const blob = await cap.takePhoto();
+            const file = new File([blob], `capture-${pages.length + 1}.jpg`, { type: blob.type || "image/jpeg" });
+            captured = await prepareImageFile(file, pages.length);
+          }
+        } catch {
+          // Fall back cleanly to video frame capture.
+        }
+      }
+      if (!captured && videoRef.current) {
+        captured = captureVideoFrameToPage(videoRef.current, pages.length);
+      }
+      if (!mounted.current || !captured) return;
+      setPages(previous => [...previous, captured]);
+      setActiveId(captured.id);
+      setMaskMode(false);
+      setView("confirm");
+    } catch (cause) {
+      if (mounted.current) {
+        setError(cause instanceof Error && /[\u4E00-\u9FFF]/.test(cause.message) ? cause.message : "拍照失败，请重试或改用系统相机。");
+      }
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  async function handleRotate() {
+    if (!active || pending.current || busy !== null) return;
+    pending.current = true;
+    setBusy("rotating");
+    setError("");
+    const oldWidth = active.width;
+    const oldHeight = active.height;
+    try {
+      const rotated = await rotatePage90(active);
+      if (!mounted.current) return;
+      setPages(previous => previous.map(page => page.id === active.id ? rotated : page));
+      setBrushes(previous => {
+        const existing = previous[active.id];
+        if (!existing?.length) return previous;
+        return {
+          ...previous,
+          [active.id]: existing.map(stroke => rotateStroke90(stroke, oldWidth, oldHeight, rotated.width, rotated.height)),
+        };
+      });
+    } catch {
+      if (mounted.current) setError("旋转图片失败，请重试。");
+    } finally {
+      pending.current = false;
+      if (mounted.current) setBusy(null);
+    }
+  }
+
+  function removePage() {
+    if (!active) return;
+    setError("");
+    const index = pages.findIndex(page => page.id === active.id);
+    const remaining = pages.filter(page => page.id !== active.id).map((page, pageIndex) => ({ ...page, pageIndex }));
     setPages(remaining);
     setActiveId(remaining[Math.min(index, remaining.length - 1)]?.id);
     setBrushes(previous => {
       const next = { ...previous };
-      delete next[activeId];
+      delete next[active.id];
       return next;
     });
+    if (!remaining.length) {
+      setMaskMode(false);
+      setView("viewfinder");
+    }
   }
 
   function pointerPoint(clientX: number, clientY: number, surface: HTMLCanvasElement): Point {
@@ -155,7 +344,7 @@ function CaptureContent({
   }
 
   function startGesture(event: PointerEvent<HTMLCanvasElement>) {
-    if (!active || pending.current || !event.isPrimary || event.button !== 0 || liveStroke.current || pan.current) return;
+    if (!maskMode || !active || pending.current || !event.isPrimary || event.button !== 0 || liveStroke.current || pan.current) return;
     const surface = event.currentTarget;
     if (canPan && viewport.current) {
       const { scrollLeft, scrollTop } = viewport.current;
@@ -206,6 +395,21 @@ function CaptureContent({
     }));
   }
 
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    setDragOver(false);
+    const files = Array.from(event.dataTransfer.files ?? []).filter(file => file.type.startsWith("image/") || /\.pdf$/i.test(file.name));
+    if (files.length) void ingestFiles(files);
+  }
+
+  function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === "Escape" && busy === null) {
+      event.stopPropagation();
+      onClose();
+    }
+    trapDialogTabKey(event, dialogRef.current);
+  }
+
   async function submit() {
     if (!pages.length || pending.current) return;
     pending.current = true;
@@ -243,88 +447,198 @@ function CaptureContent({
     }
   }
 
-  return <>
+  const passcodeBar = passcodeRequired && <label className="qr-cam-passcode">
+    <span>真实审单体验口令</span>
+    <input type="password" autoComplete="off" value={demoPasscode} disabled={busy !== null}
+      placeholder="输入简历所附体验口令"
+      onChange={event => onDemoPasscodeChange?.(event.target.value)}
+      className="qr-cam-passcode-input" />
+  </label>;
+
+  return <div ref={dialogRef} className="qr-camera-overlay" role="dialog" aria-modal="true"
+    aria-label={view === "viewfinder" ? "全屏拍单取景" : "报价单确认与隐私打码"}
+    onKeyDown={handleKeys}>
     <input ref={cameraInput} type="file" className="hidden" disabled={busy !== null || maxed}
       accept="image/*" capture="environment" onChange={selectFiles} />
     <input ref={pickerInput} type="file" className="hidden" disabled={busy !== null || maxed}
       accept="image/*" multiple onChange={selectFiles} />
-    <div className="qr-capture-toolbar">
-      <div className="flex flex-1 flex-wrap gap-1.5">
-        <button type="button" className="custom-file-btn flex-auto justify-center"
-          disabled={busy !== null || maxed} onClick={() => cameraInput.current?.click()}>
-          <Camera size={14} aria-hidden="true" />
-          {busy === "loading" ? "处理中…" : maxed ? "已达 3 页" : pages.length ? `续拍（${pages.length}/${MAX_UPLOAD_PAGES}）` : "直接拍照"}
+
+    {view === "viewfinder" ? <>
+      <header className="qr-cam-head">
+        <button ref={closeRef} type="button" className="qr-cam-icon-btn" aria-label="关闭拍单" disabled={busy !== null} onClick={onClose}>
+          <X size={16} aria-hidden="true" />
         </button>
-        <button type="button" className="custom-file-btn flex-auto justify-center"
-          disabled={busy !== null || maxed} onClick={() => pickerInput.current?.click()}>
-          <ImageIcon size={14} aria-hidden="true" />
-          {busy === "loading" ? "处理中…" : maxed ? "已达 3 页" : pages.length ? "继续选图" : "相册选图（最多 3 页）"}
-        </button>
-      </div>
-      {active && <button type="button" className="ms-close inline-flex items-center gap-1" onClick={removePage} disabled={busy !== null}><Trash2 size={12} aria-hidden="true" />移除此页</button>}
-    </div>
-    {pages.length > 0 && <div className="qr-filter" role="group" aria-label="报价单页码">
-      {pages.map(page => <button type="button" key={page.id} aria-pressed={activeId === page.id} className="icon-pill-btn"
-        disabled={busy !== null} onClick={() => setActiveId(page.id)}>第 {page.pageIndex + 1} 页</button>)}
-    </div>}
-    {active && <>
-      <div className="qr-capture-toolbar">
-        <span className="doc-stage tabular">{active.width} × {active.height} · {(active.sizeBytes / 1000).toFixed(1)} KB</span>
-        <div className="flex gap-1">
-          <button type="button" className="ms-close inline-flex items-center gap-1" disabled={busy !== null || activeStrokes.length === 0}
-            onClick={() => setBrushes(previous => ({ ...previous, [active.id]: activeStrokes.slice(0, -1) }))}><Undo2 size={12} aria-hidden="true" />撤销</button>
-          <button type="button" className="ms-close" disabled={busy !== null || activeStrokes.length === 0}
-            onClick={() => setBrushes(previous => ({ ...previous, [active.id]: [] }))}>清空涂抹</button>
-        </div>
-      </div>
-      <div className="mb-2 flex flex-wrap items-center gap-2 rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] px-2.5 py-1.5" role="group" aria-label="涂抹画笔粗细调节">
-        <span className="text-[11px] font-medium text-[var(--ink-2)]">画笔粗细</span>
-        <div className="flex gap-1">
-          {brushPresets.map(([label, size]) => <button key={label} type="button" className="icon-pill-btn !px-2 !py-0.5 text-[11px]"
-            aria-pressed={brushSize === size} disabled={busy !== null} onClick={() => setBrushSize(size)}>{label}</button>)}
-        </div>
-        <input type="range" min={4} max={28} step={1} value={brushSize} disabled={busy !== null}
-          aria-label="涂抹画笔像素粗细"
-          onChange={event => setBrushSize(Number(event.target.value))}
-          className="h-1.5 min-w-[82px] flex-1 cursor-pointer accent-[var(--brand)]" />
-        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/90" aria-hidden="true">
-          <span className="rounded-full bg-[#0F172A]" style={{ width: `${Math.min(brushSize, 22)}px`, height: `${Math.min(brushSize, 22)}px` }} />
+        <span className="qr-cam-hint" role="status">
+          {cameraStatus === "live" ? "对准整张报价单 · 保持文字清晰"
+            : cameraStatus === "starting" ? "正在启动后置镜头…"
+              : cameraStatus === "native_only" ? "点快门调用系统原相机 · 或左下角选图"
+                : "选择或拖入报价单照片（最多 3 页）"}
         </span>
-        <span className="doc-stage tabular text-[10.5px]">{brushSize}px</span>
+        {onTrySample ? <button type="button" className="qr-cam-pill-btn" disabled={busy !== null} onClick={onTrySample}>示例单</button>
+          : <span className="w-8" aria-hidden="true" />}
+      </header>
+
+      <div className={`qr-cam-stage ${dragOver ? "drag-over" : ""}`}
+        onDragOver={event => { event.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}>
+        {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+        <video ref={videoRef} autoPlay playsInline muted
+          className={`qr-cam-video ${cameraStatus === "live" ? "visible" : ""}`} />
+
+        {cameraStatus === "live" ? <>
+          <div className="qr-cam-grid" aria-hidden="true">
+            {Array.from({ length: 9 }).map((_, idx) => <span key={idx} />)}
+          </div>
+          <div className="qr-cam-brackets" aria-hidden="true">
+            <span className="b-tl" /><span className="b-tr" /><span className="b-bl" /><span className="b-br" />
+          </div>
+          <button type="button" className="qr-cam-sys-fallback" disabled={busy !== null || maxed}
+            onClick={() => cameraInput.current?.click()}>
+            切换系统相机
+          </button>
+        </> : <>
+          <div className="qr-cam-brackets muted" aria-hidden="true">
+            <span className="b-tl" /><span className="b-tr" /><span className="b-bl" /><span className="b-br" />
+          </div>
+          <div className="qr-cam-fallback-card">
+            <div className="qr-cam-fallback-icon"><Upload size={22} aria-hidden="true" /></div>
+            <div className="text-[14px] font-semibold text-white">
+              {cameraStatus === "native_only" ? "用系统原相机拍单或从相册选图" : "选择或拖拽报价单照片"}
+            </div>
+            <p className="text-[11.5px] leading-relaxed text-slate-400">
+              {cameraStatus === "native_only"
+                ? "当前环境未开启网页取景，点下方快门或按钮可直接调用系统原相机拍摄（画质更清晰）。"
+                : "支持点击选图或直接拖入清晰照片，最多可连续上传 3 页报价单。"}
+            </p>
+            <div className="mt-2 flex flex-wrap justify-center gap-2">
+              {cameraStatus === "native_only" && <button type="button" className="qr-cam-primary-sm"
+                disabled={busy !== null || maxed} onClick={() => cameraInput.current?.click()}>
+                <Camera size={14} aria-hidden="true" />系统相机拍照
+              </button>}
+              <button type="button" className={cameraStatus === "native_only" ? "qr-cam-pill-btn" : "qr-cam-primary-sm"}
+                disabled={busy !== null || maxed} onClick={() => pickerInput.current?.click()}>
+                <ImageIcon size={14} aria-hidden="true" />{busy === "loading" ? "处理中…" : "选择报价单照片"}
+              </button>
+            </div>
+          </div>
+        </>}
+        {shutterFlash && <div className="qr-cam-flash" aria-hidden="true" />}
       </div>
-      <div className="qr-capture-toolbar">
-        <ZoomControls zoom={zoom} max={MAX_ZOOM} onChange={setZoom} />
-        {zoom > 1 && <div className="qr-filter !mb-0" role="group" aria-label="预览操作">
-          <button type="button" className="icon-pill-btn" aria-pressed={!dragMode} onClick={() => setDragMode(false)}>涂抹</button>
-          <button type="button" className="icon-pill-btn" aria-pressed={dragMode} onClick={() => setDragMode(true)}>拖动查看</button>
-        </div>}
-      </div>
-      <div ref={viewport} className="max-h-[360px] overflow-auto overscroll-contain">
-        <div className="qr-brush-wrap" style={{ width: `min(${zoom * 100}%, ${active.width / active.height * 360 * zoom}px)` }}>
+
+      {error && <p className="px-4 pb-1 text-center text-xs text-[var(--cut)]" role="alert">{error}</p>}
+      {passcodeBar}
+
+      <footer className="qr-cam-dock">
+        <button type="button" className="qr-cam-side-btn" disabled={busy !== null || maxed}
+          onClick={() => pickerInput.current?.click()}>
+          <span className="qr-cam-side-box"><ImageIcon size={19} aria-hidden="true" /></span>
+          <span>相册</span>
+        </button>
+
+        <button type="button" className="qr-cam-shutter" disabled={busy !== null || maxed}
+          aria-label={cameraStatus === "live" ? "拍摄报价单" : "拍照或选择报价单"}
+          onClick={() => void handleShutter()}>
+          <span />
+        </button>
+
+        <button type="button" className="qr-cam-side-btn" disabled={busy !== null || !pages.length}
+          onClick={() => setView("confirm")}>
+          <span className="qr-cam-side-box tabular font-bold">{pages.length}/{MAX_UPLOAD_PAGES}</span>
+          <span>{pages.length ? "去确认" : `最多${MAX_UPLOAD_PAGES}页`}</span>
+        </button>
+      </footer>
+    </> : active && <>
+      <header className="qr-cam-head">
+        <button ref={closeRef} type="button" className="qr-cam-pill-btn" disabled={busy !== null}
+          onClick={() => { setMaskMode(false); setView("viewfinder"); }}>
+          <ChevronLeft size={14} aria-hidden="true" />取景
+        </button>
+        <span className="tabular text-[12px] font-semibold text-white">
+          第 {active.pageIndex + 1}/{pages.length} 页 · {(active.sizeBytes / 1000).toFixed(0)} KB
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button type="button" className="qr-cam-pill-btn" disabled={busy !== null}
+            aria-label="顺时针旋转 90 度" onClick={() => void handleRotate()}>
+            <RotateCw size={12} aria-hidden="true" />{busy === "rotating" ? "旋转…" : "90°"}
+          </button>
+          <button type="button" className={`qr-cam-pill-btn ${maskMode ? "active" : ""}`}
+            disabled={busy !== null} aria-pressed={maskMode}
+            onClick={() => setMaskMode(value => !value)}>
+            <Eraser size={12} aria-hidden="true" />{maskMode ? "完成打码" : "手动打码"}
+          </button>
+        </div>
+      </header>
+
+      {pages.length > 1 && <div className="qr-cam-pages" role="group" aria-label="报价单页码">
+        {pages.map(page => <button key={page.id} type="button" aria-pressed={active.id === page.id}
+          className={`qr-cam-pill-btn ${active.id === page.id ? "active" : ""}`}
+          disabled={busy !== null} onClick={() => setActiveId(page.id)}>第 {page.pageIndex + 1} 页</button>)}
+      </div>}
+
+      {maskMode && <div className="qr-cam-brush-panel">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1" role="group" aria-label="涂抹画笔粗细调节">
+            <span className="text-[11px] text-slate-300">画笔</span>
+            {brushPresets.map(([label, size]) => <button key={label} type="button"
+              className={`qr-cam-pill-btn !px-2 !py-0.5 text-[11px] ${brushSize === size ? "active" : ""}`}
+              aria-pressed={brushSize === size} disabled={busy !== null} onClick={() => setBrushSize(size)}>{label}</button>)}
+          </div>
+          <div className="flex items-center gap-1">
+            <button type="button" className="qr-cam-pill-btn !px-2 !py-0.5 text-[11px]"
+              disabled={busy !== null || activeStrokes.length === 0}
+              onClick={() => setBrushes(previous => ({ ...previous, [active.id]: activeStrokes.slice(0, -1) }))}>
+              <Undo2 size={11} aria-hidden="true" />撤销
+            </button>
+            <button type="button" className="qr-cam-pill-btn !px-2 !py-0.5 text-[11px]"
+              disabled={busy !== null || activeStrokes.length === 0}
+              onClick={() => setBrushes(previous => ({ ...previous, [active.id]: [] }))}>清空</button>
+          </div>
+        </div>
+        <div className="mt-1.5 flex items-center justify-between gap-2">
+          <input type="range" min={4} max={28} step={1} value={brushSize} disabled={busy !== null}
+            aria-label="涂抹画笔像素粗细"
+            onChange={event => setBrushSize(Number(event.target.value))}
+            className="h-1.5 min-w-[72px] flex-1 cursor-pointer accent-[var(--brand)]" />
+          <span className="tabular text-[10.5px] text-slate-300">{brushSize}px</span>
+          <ZoomControls zoom={zoom} max={MAX_ZOOM} onChange={setZoom} />
+          {zoom > 1 && <button type="button" className={`qr-cam-pill-btn !px-2 !py-0.5 text-[11px] ${dragMode ? "active" : ""}`}
+            aria-pressed={dragMode} onClick={() => setDragMode(v => !v)}>{dragMode ? "拖动中" : "拖动"}</button>}
+        </div>
+      </div>}
+
+      <div ref={viewport} className="qr-cam-preview-scroll">
+        <div className="qr-brush-wrap" style={{ width: `min(${zoom * 100}%, ${active.width / active.height * 460 * zoom}px)` }}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={active.dataUrl} alt={`待审计报价单第 ${active.pageIndex + 1} 页`} width={active.width} height={active.height} draggable={false} />
-          <canvas ref={canvas} className="qr-brush" data-pan={canPan} width={active.width} height={active.height}
+          <canvas ref={canvas} className={`qr-brush ${maskMode ? "" : "pointer-events-none"}`}
+            data-pan={canPan} width={active.width} height={active.height}
             aria-label={`第 ${active.pageIndex + 1} 页隐私涂抹画布`}
             onPointerDown={startGesture} onPointerMove={moveGesture} onPointerUp={finishGesture}
             onPointerCancel={finishGesture} onLostPointerCapture={finishGesture} />
         </div>
       </div>
+
+      {error && <p className="px-4 pb-1 text-center text-xs text-[var(--cut)]" role="alert">{error}</p>}
+      {passcodeBar}
+      {!maskMode && <p className="px-4 pb-1.5 text-center text-[10.5px] text-slate-400">如需上传前遮挡隐私，请先点右上角「手动打码」</p>}
+
+      <footer className="qr-cam-confirm-foot">
+        <button type="button" className="qr-cam-foot-sec" disabled={busy !== null} onClick={removePage}>
+          <Trash2 size={13} aria-hidden="true" />{pages.length > 1 ? "移除此页" : "重拍"}
+        </button>
+        <button type="button" className="qr-cam-foot-sec" disabled={busy !== null || maxed}
+          onClick={() => { setMaskMode(false); setView("viewfinder"); }}>
+          <Plus size={13} aria-hidden="true" />{maxed ? `已满 ${MAX_UPLOAD_PAGES} 页` : `续拍 (${pages.length}/${MAX_UPLOAD_PAGES})`}
+        </button>
+        <button type="button" className="qr-cam-foot-cta"
+          disabled={busy !== null || (passcodeRequired && !demoPasscode.trim())}
+          onClick={() => void submit()}>
+          {busy === "submitting" ? "合成中…" : "开始核价"}
+        </button>
+      </footer>
     </>}
-    <p className="mt-1.5 text-[11px] text-[var(--ink-3)]">
-      长边自动压缩至 1440px，每页小于 400 KB。
-      {canPan ? "拖动查看细节，切回「涂抹」可遮挡隐私。" : "提交前可在预览图上涂抹车牌、姓名和手机号。"}
-    </p>
-    {passcodeRequired && <label className="mt-2.5 block text-[11px] text-[var(--ink-2)]">
-      <span>真实审单体验口令</span>
-      <input type="password" autoComplete="off" value={demoPasscode} disabled={busy !== null}
-        placeholder="输入简历所附体验口令"
-        onChange={event => onDemoPasscodeChange?.(event.target.value)}
-        className="mt-1 w-full rounded-[10px] border border-[var(--line)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--ink-1)] outline-none focus:border-[var(--brand)]" />
-    </label>}
-    {error && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">{error}</p>}
-    {active && <button type="button" className="ms-primary-btn" disabled={busy !== null || (passcodeRequired && !demoPasscode.trim())}
-      onClick={submit}>{busy === "submitting" ? "正在合成隐私涂抹…" : "开始 AI 审计"}</button>}
-  </>;
+  </div>;
 }
 
 export default CaptureSheet;

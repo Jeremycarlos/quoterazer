@@ -69,7 +69,7 @@ function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = co
   const { model, mileageKm, vehicleAgeYears } = reportVehicle(vehicle, meta);
   const mileage = mileageText(mileageKm, vehicleAgeYears);
   return {
-    id, title: `${model} · ${result.isSampleFallback ? "体验样单" : "拍单审计"}`,
+    id, title: `${model} · ${result.isSampleFallback ? "示例样单" : "拍单核价"}`,
     subtitle: `${mileage} · 原单 ${formatMoney(summary.extractedTotal)}`,
     pageCount: pages.length || meta.pageCount || 1, stage: result.stage2.maintenanceStage,
     storeSavings: summary.storeSavings, verdicts: summary.items.map(item => item.verdict),
@@ -174,7 +174,11 @@ export function useAuditWorkflow() {
   const activeResult = mismatch?.result ?? quote?.result ?? null;
   const review = mismatch?.review ?? quote?.review;
   const summary = useMemo(() => activeResult && review ? computeAuditSummary(activeResult, review) : null, [activeResult, review]);
-  const recentQuotes = useMemo(() => history.map(entry => entry.recent), [history]);
+  // Only surface real uploaded audits in "recent quotes" so built-in samples never duplicate on Home.
+  const recentQuotes = useMemo(
+    () => history.filter(entry => !entry.result.isSampleFallback && entry.pages.length > 0).map(entry => entry.recent),
+    [history],
+  );
 
   function showToast(message: string) {
     setToast({ message, id: ++toastSequence.current });
@@ -259,12 +263,12 @@ export function useAuditWorkflow() {
     }));
   }
 
-  async function recheckItem(itemId: string) {
-    if (!editingLiveReport || !quote || mismatch || fallbackMode || request.current) return;
+  async function recheckItem(itemId: string): Promise<boolean> {
+    if (!editingLiveReport || !quote || mismatch || fallbackMode || request.current) return false;
     const { lineItems, detectedMeta } = quote.result.stage1;
     const line = lineItems.find(item => item.id === itemId);
     const page = quote.pages.find(page => page.pageIndex === line?.pageIndex);
-    if (!line || !page) return showToast("未找到对应原单，请重新选择项目。");
+    if (!line || !page) { showToast("未找到对应原单，请重新选择项目。"); return false; }
     const { seq, pageIndex, box2d } = line;
     const { hasFaultOrSafetyAlert, diagnosticNotes } = detectedMeta;
     const hadPriorEdit = Object.hasOwn(quote.review.editedPrices, itemId);
@@ -275,7 +279,7 @@ export function useAuditWorkflow() {
     setRecheckingItemId(itemId);
     try {
       const crop = await cropPageByBox2d(page, box2d);
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       const response = await fetch("/api/audit/recheck-item", {
         method: "POST", headers: jsonHeaders(demoPasscode), signal,
         body: JSON.stringify({
@@ -292,11 +296,11 @@ export function useAuditWorkflow() {
             })),
         }),
       });
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       if (!response.ok) {
         if (response.status === 422) {
           const error = await response.json().catch(() => null);
-          if (signal.aborted) return;
+          if (signal.aborted) return false;
           const usage = recheckUsageSchema.safeParse(error?.usage).data;
           if (usage) setHistory(previous => previous.map(entry => entry.id === auditId
             ? { ...entry, recheckUsage: addUsage(entry.recheckUsage, usage) } : entry));
@@ -308,17 +312,18 @@ export function useAuditWorkflow() {
           502: "重识服务暂不可用，请稍后重试。",
           503: "当前未配置审单模型，请稍后重试。",
         };
-        return showToast(messages[response.status] ?? "重识未完成，请检查框选范围后重试。");
+        showToast(messages[response.status] ?? "重识未完成，请检查框选范围后重试。");
+        return false;
       }
       const data = await response.json();
-      if (signal.aborted) return;
+      if (signal.aborted) return false;
       const lineItem = Stage1LineItemSchema.parse(data.lineItem);
       const auditedItem = AuditedItemSchema.parse(data.auditedItem);
       const diagnosticMeta = diagnosticMetaSchema.parse(data.diagnosticMeta);
       const usage = recheckUsageSchema.parse(data.usage);
       if (lineItem.id !== itemId || auditedItem.itemId !== itemId || lineItem.pageIndex !== pageIndex ||
           lineItem.seq !== seq || auditedItem.seq !== seq || lineItem.quotedPrice !== auditedItem.quotedPrice ||
-          lineItem.rawName !== auditedItem.rawName) return showToast("重识结果与原项目不符，请重新框选。");
+          lineItem.rawName !== auditedItem.rawName) { showToast("重识结果与原项目不符，请重新框选。"); return false; }
 
       // Other rows and review controls remain editable while the models run.
       setHistory(previous => previous.map(entry => {
@@ -356,8 +361,10 @@ export function useAuditWorkflow() {
         return { ...updated, recent: recentQuote(updated, summary) };
       }));
       showToast(`已重识第 #${seq} 项并更新报价与结论`);
+      return true;
     } catch {
       if (!signal.aborted) showToast("重识失败，请检查网络后重试，原报价已保留。");
+      return false;
     } finally {
       if (request.current === controller) {
         request.current = null;

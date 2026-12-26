@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Check, ChevronDown, Clipboard, Download, X } from "lucide-react";
+import { Check, ChevronDown, Clipboard, Download, Search, X } from "lucide-react";
 import { CYCLE_GUIDES, PRICE_BENCHMARKS, SAMPLE_META, SAMPLES } from "../../data/samples";
 import type { AuditSampleKey, FinalAuditResult, Stage2Output, VehicleTier } from "@/types/audit";
 import {
@@ -16,40 +16,68 @@ export interface SheetProps {
   onClose: () => void;
 }
 
+export function trapDialogTabKey(event: KeyboardEvent<HTMLElement>, container: HTMLElement | null) {
+  if (event.key !== "Tab" || !container) return;
+  const controls = Array.from(container.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
+  )).filter(element => element.getClientRects().length > 0);
+  const target = event.shiftKey ? controls.at(-1) : controls[0];
+  const edge = event.shiftKey ? controls[0] : controls.at(-1);
+  if (target && (document.activeElement === edge || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    target.focus();
+  }
+}
+
 export function SheetFrame({
   open, onClose, title, closeLabel = "关闭", fromTop = false, dismissOnBackdrop = true, children,
 }: SheetProps & { title: string; closeLabel?: string; fromTop?: boolean; dismissOnBackdrop?: boolean; children: ReactNode }) {
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const dismiss = useRef<HTMLButtonElement>(null);
+  const [keyboardInset, setKeyboardInset] = useState(0);
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement;
+    const previous = typeof document === "undefined" ? null : document.activeElement;
     dismiss.current?.focus();
-    return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
+    return () => { if (typeof HTMLElement !== "undefined" && previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [open]);
+
+  useEffect(() => {
+    if (!open || fromTop || typeof window === "undefined") {
+      setKeyboardInset(0);
+      return;
+    }
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const updateInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      setKeyboardInset(inset > 80 ? inset : 0);
+    };
+    updateInset();
+    vv.addEventListener("resize", updateInset);
+    vv.addEventListener("scroll", updateInset);
+    return () => {
+      vv.removeEventListener("resize", updateInset);
+      vv.removeEventListener("scroll", updateInset);
+      setKeyboardInset(0);
+    };
+  }, [open, fromTop]);
 
   function handleKeys(event: KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape") {
       event.stopPropagation();
       if (dismissOnBackdrop) onClose();
     }
-    if (event.key !== "Tab") return;
-    const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>(
-      'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
-    ) ?? []).filter(element => element.getClientRects().length > 0);
-    const target = event.shiftKey ? controls.at(-1) : controls[0];
-    const edge = event.shiftKey ? controls[0] : controls.at(-1);
-    if (target && (document.activeElement === edge || !dialog.current?.contains(document.activeElement))) {
-      event.preventDefault();
-      target.focus();
-    }
+    trapDialogTabKey(event, dialog.current);
   }
 
   if (!open) return null;
-  return <div className={`sheet-mask open ${fromTop ? "qr-pm-mask" : ""}`} onClick={event => {
-    if (dismissOnBackdrop && event.target === event.currentTarget) onClose();
-  }}>
+  return <div className={`sheet-mask open ${fromTop ? "qr-pm-mask" : ""}`}
+    style={keyboardInset > 0 ? { paddingBottom: keyboardInset } : undefined}
+    onClick={event => {
+      if (dismissOnBackdrop && event.target === event.currentTarget) onClose();
+    }}>
     <section className="modal-sheet" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialog} onKeyDown={handleKeys}>
       <header className="ms-head">
         <h2 id={titleId}>{title}</h2>
@@ -69,14 +97,17 @@ export function Segments<T extends string>({ options, value, onChange, label }: 
   </div>;
 }
 
-export function CopyButton({ value, label = "复制", primary = false }: { value: string; label?: string; primary?: boolean }) {
+export function CopyButton({ value, label = "复制", primary = false, secondary = false }: {
+  value: string; label?: string; primary?: boolean; secondary?: boolean;
+}) {
   const [feedback, setFeedback] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (feedback === "idle") return;
     const timer = window.setTimeout(() => setFeedback("idle"), 1900);
     return () => window.clearTimeout(timer);
   }, [feedback]);
-  return <button type="button" className={primary ? "ms-primary-btn" : "icon-pill-btn"} onClick={async () => {
+  const showIcon = primary || secondary;
+  return <button type="button" className={primary ? "ms-primary-btn" : secondary ? "ms-secondary-btn" : "icon-pill-btn"} onClick={async () => {
     try {
       await navigator.clipboard.writeText(value);
       setFeedback("copied");
@@ -84,17 +115,18 @@ export function CopyButton({ value, label = "复制", primary = false }: { value
       setFeedback("failed");
     }
   }}>
-    {primary && (feedback === "copied" ? <Check size={14} aria-hidden="true" /> :
+    {showIcon && (feedback === "copied" ? <Check size={14} aria-hidden="true" /> :
       feedback === "failed" ? <X size={14} aria-hidden="true" /> : <Clipboard size={14} aria-hidden="true" />)}
     <span aria-live="polite">{feedback === "copied" ? "已复制" : feedback === "failed" ? "复制失败，请长按文字复制" : label}</span>
   </button>;
 }
 
+const TIER_REFERENCE_NOTE = "仅提供常见车系档位参考；想结合里程车龄逐行核对实际报价，直接拍报价单。";
 const cycleTiers = [["mainstream", "普通合资"], ["luxury", "豪华 BBA"], ["ev", "新能源纯电"]] as const;
 const cycleTierByVehicle = { mainstream_ice: "mainstream", luxury_bba: "luxury", new_energy_ev: "ev" } as const;
 
 export function CycleGuideSheet({ vehicleTier = "mainstream_ice", ...sheet }: SheetProps & { vehicleTier?: VehicleTier }) {
-  return <SheetFrame {...sheet} title="进店前速查 · 本次只需做什么">
+  return <SheetFrame {...sheet} title="保养周期参考">
     {sheet.open && <CycleGuideContent initialTier={cycleTierByVehicle[vehicleTier]} />}
   </SheetFrame>;
 }
@@ -102,6 +134,7 @@ export function CycleGuideSheet({ vehicleTier = "mainstream_ice", ...sheet }: Sh
 function CycleGuideContent({ initialTier }: { initialTier: keyof typeof CYCLE_GUIDES }) {
   const [tier, setTier] = useState(initialTier);
   return <>
+    <p className="qr-boundary-note">{TIER_REFERENCE_NOTE}</p>
     <Segments options={cycleTiers} value={tier} onChange={setTier} label="保养周期车型档位" />
     <div className="qr-info">
       {cycleGuideParts(CYCLE_GUIDES[tier]).map((part, index) => {
@@ -119,9 +152,16 @@ function PriceLookupContent() {
   const rows = PRICE_BENCHMARKS.filter(item =>
     `${item.name} ${item.tip} ${item.tag}`.normalize("NFKC").toLowerCase().includes(normalized));
   return <>
-    <input type="search" className="qr-input mb-2.5" aria-label="搜索保养项目"
-      placeholder="搜项目名，如空调滤芯、积碳、刹车油…" value={query}
-      onChange={event => setQuery(event.target.value)} />
+    <p className="qr-boundary-note">{TIER_REFERENCE_NOTE}</p>
+    <div className="qr-search-wrap mb-2.5">
+      <Search size={14} aria-hidden="true" className="qr-search-icon" />
+      <input type="search" className="qr-input !pl-8 !pr-8" aria-label="搜索保养项目"
+        placeholder="搜项目名，如空调滤芯、积碳、刹车油…" value={query}
+        onChange={event => setQuery(event.target.value)} />
+      {query && <button type="button" className="qr-search-clear" aria-label="清空搜索" onClick={() => setQuery("")}>
+        <X size={13} aria-hidden="true" />
+      </button>}
+    </div>
     <div className="flex flex-col gap-2">
       {rows.map(item => <article key={item.name} className="qr-info">
         <div className="flex items-center justify-between gap-1.5">
@@ -140,15 +180,17 @@ function PriceLookupContent() {
 }
 
 export function PriceLookupSheet(sheet: SheetProps) {
-  return <SheetFrame {...sheet} title="单项比价速查（防顾问口头虚报）">
+  return <SheetFrame {...sheet} title="单项参考价查询">
     {sheet.open && <PriceLookupContent />}
   </SheetFrame>;
 }
 
 export interface GarageSheetProps extends SheetProps {
   vehicleContext: VehicleContext;
+  vehicleConfirmed?: boolean;
   pendingAudit?: boolean;
   editingLiveReport?: boolean;
+  viewingSampleReport?: boolean;
   detectedVehicle?: DetectedVehicle;
   onSave: (vehicleContext: VehicleContext, sampleKey?: AuditSampleKey) => void;
 }
@@ -162,38 +204,146 @@ function detectionStatus(vehicle?: DetectedVehicle) {
   return details ? `已自动识别：${details}（缺失项请确认或补填）` : "未能自动识别车况，请手动填写并确认。";
 }
 
-function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, detectedVehicle }: GarageSheetProps) {
+export const MAX_VEHICLE_MILEAGE_KM = 999_999;
+export const MAX_VEHICLE_AGE_YEARS = 30;
+
+export function validateVehicleInputs(mileageRaw: string, ageRaw: string): {
+  mileage?: string;
+  age?: string;
+  mileageKm?: number;
+  vehicleAgeYears?: number;
+} {
+  const mileageTrimmed = mileageRaw.normalize("NFKC").trim();
+  const ageTrimmed = ageRaw.normalize("NFKC").trim();
+  let mileage: string | undefined;
+  let age: string | undefined;
+  let mileageKm: number | undefined;
+  let vehicleAgeYears: number | undefined;
+
+  if (!mileageTrimmed) {
+    mileage = "请填写里程";
+  } else if (!/^\d+$/.test(mileageTrimmed)) {
+    mileage = "限 0–99 万 km";
+  } else {
+    const parsed = Number(mileageTrimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_VEHICLE_MILEAGE_KM) {
+      mileage = "限 0–99 万 km";
+    } else {
+      mileageKm = parsed;
+    }
+  }
+
+  if (!ageTrimmed) {
+    age = "请填写车龄";
+  } else if (!/^\d+(?:\.\d{1,2})?$/.test(ageTrimmed)) {
+    age = "限 0–30 年";
+  } else {
+    const parsed = Number(ageTrimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed > MAX_VEHICLE_AGE_YEARS) {
+      age = "限 0–30 年";
+    } else {
+      vehicleAgeYears = parsed;
+    }
+  }
+
+  return { mileage, age, mileageKm, vehicleAgeYears };
+}
+
+function GarageForm({ vehicleContext, vehicleConfirmed = true, onSave, pendingAudit, editingLiveReport, viewingSampleReport, detectedVehicle }: GarageSheetProps) {
   // Undefined means untouched. Even a deliberately cleared field wins over a late prediction.
   const [editedName, setName] = useState<string>();
   const [editedMileage, setMileage] = useState<string>();
   const [editedAge, setAge] = useState<string>();
   const [editedTier, setTier] = useState<VehicleTier>();
-  const name = editedName ?? detectedVehicle?.vehicleModelHint ?? vehicleContext.vehicleModelHint ?? "";
-  const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (pendingAudit ? "" : vehicleContext.mileageKm));
-  const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (pendingAudit ? "" : vehicleContext.vehicleAgeYears));
+  const [touched, setTouched] = useState<{ mileage: boolean; age: boolean }>({ mileage: false, age: false });
+  const [submitted, setSubmitted] = useState(false);
+  const mileageInput = useRef<HTMLInputElement>(null);
+  const ageInput = useRef<HTMLInputElement>(null);
+  const mileageErrId = useId();
+  const ageErrId = useId();
+
+  const blankInitial = pendingAudit || (!vehicleConfirmed && !editingLiveReport && !viewingSampleReport);
+  const name = editedName ?? detectedVehicle?.vehicleModelHint ?? (blankInitial ? "" : vehicleContext.vehicleModelHint ?? "");
+  const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (blankInitial ? "" : vehicleContext.mileageKm));
+  const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (blankInitial ? "" : vehicleContext.vehicleAgeYears));
   const inferredTier = editedName !== undefined ? inferVehicleTierFromModel(editedName) : null;
   const tier = editedTier ?? inferredTier ?? detectedVehicle?.vehicleTier ?? vehicleContext.vehicleTier;
-  const draft = { ...vehicleContext, vehicleModelHint: name.trim() || undefined,
-    mileageKm: Number(mileage), vehicleAgeYears: Number(age), vehicleTier: tier };
-  const stage = stageLabels[previewMaintenanceStage(draft)];
+
+  const validation = validateVehicleInputs(mileage, age);
+  const showMileageError = Boolean((submitted || touched.mileage) && validation.mileage);
+  const showAgeError = Boolean((submitted || touched.age) && validation.age);
+  const canPreviewStage = validation.mileageKm !== undefined && validation.vehicleAgeYears !== undefined;
+  const stage = canPreviewStage
+    ? stageLabels[previewMaintenanceStage({
+      ...vehicleContext,
+      mileageKm: validation.mileageKm!,
+      vehicleAgeYears: validation.vehicleAgeYears!,
+      vehicleTier: tier,
+    })]
+    : "待补全车况";
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSave(draft);
+    setSubmitted(true);
+    if (validation.mileage) {
+      mileageInput.current?.focus();
+      return;
+    }
+    if (validation.age) {
+      ageInput.current?.focus();
+      return;
+    }
+    onSave({
+      ...vehicleContext,
+      vehicleModelHint: name.trim() || undefined,
+      mileageKm: validation.mileageKm!,
+      vehicleAgeYears: validation.vehicleAgeYears!,
+      vehicleTier: tier,
+    });
   }
 
-  return <form className="flex flex-col gap-2" onSubmit={save}>
+  return <form className="flex flex-col gap-2" noValidate onSubmit={save}>
     {pendingAudit && <div className="qr-info" role="status">{detectionStatus(detectedVehicle)}</div>}
     <label className="text-xs text-[var(--ink-2)]">车型
       <input className="qr-input mt-1" value={name} maxLength={120} placeholder="输入车型" onChange={event => setName(event.target.value)} />
     </label>
-    <div className="grid grid-cols-2 gap-2">
-      <label className="text-xs text-[var(--ink-2)]">里程（km）
-        <input className="qr-input mt-1" type="number" inputMode="numeric" min={0} step={1} required value={mileage} onChange={event => setMileage(event.target.value)} />
-      </label>
-      <label className="text-xs text-[var(--ink-2)]">车龄（年）
-        <input className="qr-input mt-1" type="number" inputMode="decimal" min={0} step="any" required value={age} onChange={event => setAge(event.target.value)} />
-      </label>
+    <div className="grid grid-cols-2 gap-2.5 items-start">
+      <div className="min-w-0">
+        <label className="block text-xs text-[var(--ink-2)]">里程
+          <span className="relative mt-1 block">
+            <input ref={mileageInput}
+              className={`qr-input tabular !pr-8 ${showMileageError ? "qr-input-error" : ""}`}
+              type="text" inputMode="numeric" autoComplete="off" placeholder="如 38500"
+              aria-invalid={showMileageError || undefined}
+              aria-describedby={showMileageError ? mileageErrId : undefined}
+              value={mileage}
+              onChange={event => setMileage(event.target.value)}
+              onBlur={() => setTouched(prev => prev.mileage ? prev : { ...prev, mileage: true })} />
+            <span className="qr-field-unit" aria-hidden="true">km</span>
+          </span>
+        </label>
+        <p id={mileageErrId} className="qr-field-err" role={showMileageError ? "alert" : undefined} aria-live="polite">
+          {showMileageError ? validation.mileage : ""}
+        </p>
+      </div>
+      <div className="min-w-0">
+        <label className="block text-xs text-[var(--ink-2)]">车龄
+          <span className="relative mt-1 block">
+            <input ref={ageInput}
+              className={`qr-input tabular !pr-7 ${showAgeError ? "qr-input-error" : ""}`}
+              type="text" inputMode="decimal" autoComplete="off" placeholder="如 3"
+              aria-invalid={showAgeError || undefined}
+              aria-describedby={showAgeError ? ageErrId : undefined}
+              value={age}
+              onChange={event => setAge(event.target.value)}
+              onBlur={() => setTouched(prev => prev.age ? prev : { ...prev, age: true })} />
+            <span className="qr-field-unit" aria-hidden="true">年</span>
+          </span>
+        </label>
+        <p id={ageErrId} className="qr-field-err" role={showAgeError ? "alert" : undefined} aria-live="polite">
+          {showAgeError ? validation.age : ""}
+        </p>
+      </div>
     </div>
     <label className="text-xs text-[var(--ink-2)]">车系档位
       <span className="relative mt-1 block">
@@ -203,36 +353,52 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
         <ChevronDown size={14} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)]" />
       </span>
     </label>
-    <span className="doc-stage self-start" role="status">当前节点 · {mileage !== "" && age !== "" && Number(mileage) >= 0 && Number(age) >= 0 ? stage : "待补全车况"}</span>
+    <span className="doc-stage self-start" role="status">当前节点 · {stage}</span>
     <button type="submit" className="ms-primary-btn !mt-1">
       {pendingAudit ? "确认车况并开始 AI 审单" : editingLiveReport ? "保存并重新审单" : "保存车况"}
     </button>
-    {pendingAudit && <p className="text-[11px] text-[var(--ink-3)]">选择下方预设车况，将直接开始审查已上传的报价单。</p>}
-    {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
-      const sample = SAMPLE_META[key];
-      return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
-        onClick={() => onSave(sample.vehicleContext, key)}>
-        {sample.vehicle} · {sample.mileageText}（{sample.stageChip}）
-      </button>;
-    })}
+    {/* Only expose sample vehicle shortcuts on Home to prevent overwriting a real uploaded bill by mistake. */}
+    {!pendingAudit && !editingLiveReport && <>
+      <p className="mt-1 text-[11px] text-[var(--ink-3)]">或一键套用示例车况：</p>
+      {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
+        const sample = SAMPLE_META[key];
+        return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
+          onClick={() => onSave(sample.vehicleContext, key)}>
+          {sample.vehicle} · {sample.mileageText}（{sample.stageChip}）
+        </button>;
+      })}
+    </>}
   </form>;
 }
 
 export function GarageSheet(props: GarageSheetProps) {
+  const title = props.pendingAudit ? "确认车辆信息后开始核价"
+    : props.editingLiveReport ? "修改车况并重新审单"
+      : props.viewingSampleReport ? "示例车况 · 保存后用于下次拍单"
+        : props.vehicleConfirmed === false ? "添加我的车况"
+          : "我的车辆信息";
   return <SheetFrame {...props} dismissOnBackdrop={!props.pendingAudit}
     closeLabel={props.pendingAudit ? "返回改图" : "关闭"}
-    title={props.pendingAudit ? "确认车辆信息后开始审单" : props.editingLiveReport ? "修改车况并重新审单" : "切换真实车型样单 / 车况"}>
+    title={title}>
     {props.open && <GarageForm {...props} />}
   </SheetFrame>;
 }
+
+const NO_LINE_START_PUNCT = /^[）)，。、：；！？》」』\)\.,:;!?]$/;
 
 function wrapText(context: CanvasRenderingContext2D, text: string, maxWidth: number) {
   const lines: string[] = [];
   let line = "";
   for (const glyph of text) {
     if (line && context.measureText(line + glyph).width > maxWidth) {
-      lines.push(line);
-      line = glyph;
+      if (NO_LINE_START_PUNCT.test(glyph) && line.length > 1) {
+        const carry = line.slice(-1);
+        lines.push(line.slice(0, -1));
+        line = carry + glyph;
+      } else {
+        lines.push(line);
+        line = glyph;
+      }
     } else line += glyph;
   }
   if (line) lines.push(line);
@@ -281,7 +447,7 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
       context.font = `${weight} ${size}px ${font}`;
       context.fillText(text, x, y, width - x - 16);
     };
-    draw("QUOTERAZOR · 4S 防宰战报", 27, "#94A3B8", 10);
+    draw("QUOTERAZOR · 4S 维保核价清单", 27, "#94A3B8", 10);
     draw(vehicle, 53, "#F8FAFC", 16, 700);
     draw([mileage, stage].filter(Boolean).join(" · "), 72, "#94A3B8", 11);
     draw("扣除自购耗材预计净省", 107, "#94A3B8", 11);
@@ -313,7 +479,7 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
     context.lineTo(254, 427);
     context.stroke();
     context.setLineDash([]);
-    draw("车牌 / 车主 / 手机号已脱敏 · 9:16 晒单", 449, "#94A3B8", 10);
+    draw("车牌 / 车主 / 手机号已脱敏 · QuoteRazor", 449, "#94A3B8", 10);
   }, [vehicle, mileage, stage, net, figures, summary.storeSavings, rows]);
 
   return <>
@@ -326,20 +492,20 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
         const url = URL.createObjectURL(file);
         const link = document.createElement("a");
         link.href = url;
-        link.download = "QuoteRazor-战报.png";
+        link.download = "QuoteRazor-核价清单.png";
         document.body.append(link);
         link.click();
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, "image/png");
-    }}><Download size={15} aria-hidden="true" />下载脱敏战报 PNG</button>
-    {exportFailed && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">无法导出战报，请重试。</p>}
-    <CopyButton primary value={`【4S 店保养防宰实录】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制小红书避坑晒单文案" />
+    }}><Download size={15} aria-hidden="true" />保存核价清单</button>
+    {exportFailed && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">无法导出清单，请重试。</p>}
+    <CopyButton secondary value={`【4S 店维保核价清单】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制文字摘要" />
   </>;
 }
 
 export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: SheetProps & PosterProps) {
-  return <SheetFrame {...sheet} title="9:16 脱敏防宰战报（适配小红书）">
+  return <SheetFrame {...sheet} title="脱敏核价清单">
     {sheet.open && <SharePoster result={result} summary={summary} vehicleContext={vehicleContext} />}
   </SheetFrame>;
 }

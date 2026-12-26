@@ -214,3 +214,41 @@ export async function applyMaskStrokesToPage(page: PreparedPage, maskCanvas: HTM
     canvas.width = canvas.height = 0;
   }
 }
+
+export async function rotatePage90(page: PreparedPage): Promise<PreparedPage> {
+  const image = await loadImage(page.dataUrl);
+  const srcWidth = image.naturalWidth || page.width;
+  const srcHeight = image.naturalHeight || page.height;
+  const { canvas, context } = makeCanvas(srcHeight, srcWidth);
+  try {
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.translate(canvas.width, 0);
+    context.rotate(Math.PI / 2);
+    context.drawImage(image, 0, 0, srcWidth, srcHeight);
+    return { ...page, ...compressImageToJpeg(canvas) };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}
+
+export function captureVideoFrameToPage(video: HTMLVideoElement, pageIndex: number): PreparedPage {
+  const width = video.videoWidth;
+  const height = video.videoHeight;
+  if (!width || !height) throw new Error("相机画面尚未就绪，请稍候再拍。");
+  const { canvas, context } = makeCanvas(width, height);
+  try {
+    context.drawImage(video, 0, 0, width, height);
+    const jpeg = compressImageToJpeg(canvas);
+    return {
+      ...jpeg,
+      pageIndex,
+      sourceType: "image",
+      id: globalThis.crypto?.randomUUID?.() ?? `cam-${Date.now()}-${pageIndex}-${Math.random().toString(36).slice(2)}`,
+      fileName: `capture-${pageIndex + 1}.jpg`,
+      userMasked: false,
+    };
+  } finally {
+    canvas.width = canvas.height = 0;
+  }
+}

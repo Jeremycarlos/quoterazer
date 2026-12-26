@@ -188,7 +188,8 @@ export function buildDynamicRebuttals(
   if (hold) add("先开工，细节稍后再说。", `请暂缓${hold}，先给我看检测记录和分项报价，核实后再施工。`, "施工授权和报价明细");
   if (cancel) {
     const basis = /清洗|积碳|除碳/.test(cancel) ? "《保养手册》和 GB/T 18344" : "《保养手册》";
-    add("这些附加项目必须一起做。", `请取消${cancel}，如确有必要请对照${basis}提供检测依据。`, basis);
+    const basisGap = basis.endsWith("18344") ? " " : "";
+    add("这些附加项目必须一起做。", `请取消${cancel}，如确有必要请对照${basis}${basisGap}提供检测依据。`, basis);
   }
   if (diy) add("配件必须在本店买才有质保。", `${diy}我会核对规格后自购，如有质保限制请对照${warrantyBasis}说明依据。`, "法定三包与维修企业选择");
   if (ev) add("这项不办就没有终身质保。", "请区分法定三包和商业终身质保，指出协议中要求的点检项目、周期和回店条件。", "商业质保协议");

@@ -1,13 +1,13 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, DollarSign, ImageDown, MessageSquare, Moon, Pencil, ShieldAlert, Sun } from "lucide-react";
+import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, Crop, MessageSquare, Moon, Pencil, Share2, ShieldAlert, Sun, Tag } from "lucide-react";
 import { evidenceHold, formatMoney, reportVehicle, reviewSumCheck } from "@/lib/audit-review";
 import type { PreparedPage } from "@/lib/image-prep";
-import type { AuditedItem, FinalAuditResult, Verdict } from "@/types/audit";
+import type { AuditedItem, Box2D, FinalAuditResult, Verdict } from "@/types/audit";
 import { mileageText, stageLabels, type VehicleContext } from "./HomeDashboard";
 import type { QuoteRazorTheme } from "./PhoneFrameShell";
-import { SpatialReceiptCanvas, verdictPresentation, type SpatialReceiptCanvasProps } from "./SpatialReceiptCanvas";
+import { OriginalReceiptModal, SpatialReceiptCanvas, verdictPresentation } from "./SpatialReceiptCanvas";
 
 export type DrawerDetent = "peek" | "half" | "full";
 
@@ -33,8 +33,10 @@ export interface AuditReviewSummary {
   netSavingsMin: number;
   netSavingsMax: number;
 }
-export interface DraggableAuditDrawerProps extends Pick<SpatialReceiptCanvasProps,
-  "onAdjustBox" | "onRecheckItem" | "recheckingItemId"> {
+export interface DraggableAuditDrawerProps {
+  onAdjustBox?: (itemId: string, box2d: Box2D) => void;
+  onRecheckItem?: (itemId: string) => void | Promise<boolean>;
+  recheckingItemId?: string | null;
   result: FinalAuditResult;
   pages?: readonly PreparedPage[];
   vehicleContext?: VehicleContext;
@@ -112,7 +114,7 @@ export function computeAuditSummary(result: FinalAuditResult, review: AuditRevie
 }
 
 const verdictIcons = {
-  suggest_cut: CircleMinus, negotiate_or_diy: DollarSign, verify_evidence: ShieldAlert, standard_keep: Check,
+  suggest_cut: CircleMinus, negotiate_or_diy: Tag, verify_evidence: ShieldAlert, standard_keep: Check,
 };
 const confidenceLabels = { high: "高置信", medium: "中置信", low: "低置信" };
 const detents: ReadonlyArray<readonly [DrawerDetent, string]> = [["peek", "看原单"], ["half", "同屏"], ["full", "全屏"]];
@@ -156,9 +158,9 @@ function priceAdvisory(item: ReviewItem, ocrConfidence?: number) {
   return "行情置信度偏低，仅作估算";
 }
 
-function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onFocusItem, onCheck, onEdit }: {
+function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onFocusItem, onOpenCrop, onCheck, onEdit }: {
   item: ReviewItem; symptomActive: boolean; spotlight: boolean; flagged: boolean; ocrConfidence?: number; onFocusItem: () => void;
-  onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
+  onOpenCrop?: () => void; onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
 }) {
   const checking = item.verdict === "verify_evidence";
   const advisory = priceAdvisory(item, ocrConfidence);
@@ -188,15 +190,20 @@ function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onF
             ? `安全件提醒：${evidenceHold}。`
             : "请先核实项目范围、配件规格和工时，再确认是否调整。"}
         </div>}
-        <details className="ac-more">
-          <summary>查看依据与置信度 <ChevronDown size={11} aria-hidden="true" /></summary>
-          <div className="ac-more-body">
-            <p>{item.citationNote}</p>
-            <p>{confidenceLabels[item.confidence]} · {item.confidenceReason}</p>
-            {item.lawCodes.length > 0 && <p>引用条款：{item.lawCodes.join("、")}</p>}
-            {item.evWarrantyTip && <p className="mt-1 text-[var(--diy)]">{item.evWarrantyTip}</p>}
-          </div>
-        </details>
+        <div className="mt-1.5 flex items-start justify-between gap-2">
+          <details className="ac-more !mt-0 flex-1 min-w-0">
+            <summary>查看依据与置信度 <ChevronDown size={11} aria-hidden="true" /></summary>
+            <div className="ac-more-body">
+              <p>{item.citationNote}</p>
+              <p>{confidenceLabels[item.confidence]} · {item.confidenceReason}</p>
+              {item.lawCodes.length > 0 && <p>引用条款：{item.lawCodes.join("、")}</p>}
+              {item.evWarrantyTip && <p className="mt-1 text-[var(--diy)]">{item.evWarrantyTip}</p>}
+            </div>
+          </details>
+          {onOpenCrop && <button type="button" className="qr-card-crop-btn shrink-0" onClick={onOpenCrop}>
+            <Crop size={11} aria-hidden="true" />调框重识
+          </button>}
+        </div>
       </div>
     </div>
   </article>;
@@ -224,6 +231,7 @@ function AuditReport({
   const [detent, setDetent] = useState<DrawerDetent>(initialDetent);
   const [height, setHeight] = useState(0);
   const [spotlight, setSpotlight] = useState<{ id: string; origin: "paper" | "card"; request: number } | null>(null);
+  const [originalModal, setOriginalModal] = useState<{ mode: "view" | "crop"; itemId?: string | null } | null>(null);
   const splitStage = useRef<HTMLDivElement>(null);
   const drawerScroll = useRef<HTMLDivElement>(null);
   const keepFold = useRef<HTMLDetailsElement>(null);
@@ -366,10 +374,21 @@ function AuditReport({
     setSpotlight(previous => ({ id, origin, request: (previous?.request ?? 0) + 1 }));
   }
 
+  function clearSpotlight() {
+    setSpotlight(null);
+  }
+
+  const canOpenOriginal = Boolean(pages && pages.length > 0);
+  const canCropItems = canOpenOriginal && !fallbackMode && Boolean(onAdjustBox && onRecheckItem);
+
   function renderCard(item: ReviewItem) {
     return <AuditCard key={item.itemId} item={item} symptomActive={review.symptomActive} spotlight={spotlight?.id === item.itemId}
       flagged={suspectLine?.id === item.itemId} ocrConfidence={ocrById.get(item.itemId)}
       onFocusItem={() => changeSpotlight(item.itemId, "card")}
+      onOpenCrop={canCropItems ? () => {
+        setSpotlight(previous => ({ id: item.itemId, origin: "card", request: (previous?.request ?? 0) + 1 }));
+        setOriginalModal({ mode: "crop", itemId: item.itemId });
+      } : undefined}
       onCheck={checked => updateReview({ ...review, checked: { ...review.checked, [item.itemId]: checked } })}
       onEdit={price => {
         if (price === item.price) return;
@@ -385,7 +404,7 @@ function AuditReport({
       <button type="button" className="rep-nav-btn whitespace-nowrap" onClick={onBack}><ChevronLeft size={16} aria-hidden="true" />首页</button>
       <h1 className="rep-nav-title qr-report-title" title={`${vehicle} · 审计单`}>{vehicle} · 审计单</h1>
       <div className="rep-nav-actions">
-        <button type="button" className="icon-pill-btn" onClick={onOpenTelemetry} aria-label="查看 PM 评测轨迹"><Activity size={12} aria-hidden="true" />评测</button>
+        <button type="button" className="icon-pill-btn qr-report-telemetry" onClick={onOpenTelemetry} aria-label="查看 PM 评测轨迹"><Activity size={12} aria-hidden="true" />AI 轨迹</button>
         <button type="button" className="icon-pill-btn" onClick={() => onThemeChange(theme === "ferrari" ? "porsche" : "ferrari")}
           aria-label={theme === "ferrari" ? "切换保时捷竞速银" : "切换法拉利碳纤红"}>
           {theme === "ferrari" ? <Sun size={12} aria-hidden="true" /> : <Moon size={12} aria-hidden="true" />}
@@ -401,15 +420,15 @@ function AuditReport({
         </button> : <div className="kpi-meta">{vehicleMeta}</div>}
         <div className="kpi-nums">
           <span className="kpi-net tabular" aria-label={`店内实付 ${formatMoney(summary.storePay)}`}>{formatMoney(summary.storePay)}</span>
-          <span className="kpi-orig tabular">原单 {formatMoney(summary.extractedTotal)}</span>
+          {summary.storePay < summary.extractedTotal && <span className="kpi-orig tabular">原单 {formatMoney(summary.extractedTotal)}</span>}
         </div>
       </div>
-      <div className="kpi-save-box"><div className="kpi-save-k">净省（含自购差价）</div><div className="kpi-save-v tabular">{netSavingsText(summary)}</div></div>
+      <div className="kpi-save-box"><div className="kpi-save-k">扣自购预计净省</div><div className="kpi-save-v tabular">{netSavingsText(summary)}</div></div>
     </div>
     <div className="qr-kpi-controls">
       <button type="button" className={`r-pill ${review.symptomActive ? "active" : ""}`}
         disabled={vehicleHasSymptoms} title={vehicleHasSymptoms ? "车况已标记异常，全部项目需索证核实" : undefined}
-        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已启安全熔断" : "有异响/抖动/故障灯？"}</button>
+        aria-pressed={review.symptomActive} onClick={toggleSymptoms}>{review.symptomActive ? "已按异常车况逐项核实" : "有异响/抖动/故障灯？"}</button>
       <label className="r-pill"><input type="checkbox" checked={mask} onChange={event => {
         if (controlledMask === undefined) setMask(event.target.checked);
         onMaskPiiChange?.(event.target.checked);
@@ -417,8 +436,10 @@ function AuditReport({
     </div>
     <div ref={splitStage} className="split-stage">
       <SpatialReceiptCanvas drawerHeight={height} pages={pages} stage1={result.stage1} items={summary.items}
-        onAdjustBox={onAdjustBox} onRecheckItem={onRecheckItem} recheckingItemId={recheckingItemId}
-        sampleKey={result.sampleKey} spotlightId={spotlight?.id} spotlightRequest={spotlight?.request} onSpotlight={id => changeSpotlight(id, "paper")}
+        sampleKey={result.sampleKey} spotlightId={spotlight?.id} spotlightRequest={spotlight?.request}
+        onSpotlight={id => changeSpotlight(id, "paper")}
+        onClearSpotlight={clearSpotlight}
+        onOpenOriginal={canOpenOriginal ? (mode = "view", itemId) => setOriginalModal({ mode, itemId: itemId ?? spotlight?.id }) : undefined}
         maskPii={mask} fallbackMode={fallbackMode} />
       <div className="detent-drawer" style={{ height }}>
         <div className="drawer-grip" onPointerDown={gripStart} onPointerMove={gripMove}
@@ -463,10 +484,24 @@ function AuditReport({
         <div className="tabular text-[11px] text-[var(--ink-3)]">店内当场少付 {formatMoney(summary.storeSavings)}</div>
       </div>
       <div className="qr-dock-actions">
-        <button type="button" className="icon-pill-btn" aria-label="分享 9:16 脱敏战报" onClick={() => onOpenShare(summary)}><ImageDown size={14} aria-hidden="true" /></button>
+        <button type="button" className="icon-pill-btn" aria-label="分享脱敏核价清单" onClick={() => onOpenShare(summary)}><Share2 size={14} aria-hidden="true" /></button>
         <button type="button" className="dock-cta" onClick={() => onOpenTeleprompter(summary)}><MessageSquare size={14} aria-hidden="true" />现场沟通副驾</button>
       </div>
     </footer>
+    <OriginalReceiptModal
+      open={Boolean(originalModal && pages && pages.length > 0)}
+      initialMode={originalModal?.mode ?? "view"}
+      initialItemId={originalModal?.itemId}
+      pages={pages ?? []}
+      stage1={result.stage1}
+      defaultMaskPii={mask}
+      fallbackMode={fallbackMode}
+      onAdjustBox={onAdjustBox}
+      onRecheckItem={onRecheckItem}
+      recheckingItemId={recheckingItemId}
+      onSelectSpotlight={id => changeSpotlight(id, "paper")}
+      onClose={() => setOriginalModal(null)}
+    />
   </section>;
 }
 

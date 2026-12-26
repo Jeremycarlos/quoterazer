@@ -2,10 +2,10 @@
 
 面向 4S 店签单前的 Buyer-Side 汽车维保单据审计官。拍照或导入报价单，逐行看哪些项目可删、哪些可议价、哪些需要向技师索证。
 
-- **两阶段审计**。Stage 1 视觉识别明细、车况与隐私框，非工单直接短路。Stage 2 只收脱敏结构化文本，用本地基准库与按需联网核价。代码把命中安全护栏的项目强制改为「需索证核实」并取消默认勾选，安全误砍率 **0%** 是离线验收门槛。
-- **手机端审单**。PDF 在浏览器逐页转图，图片压缩至长边 ≤ 1440 px、每页 < 400 KB，上传前可涂抹脱敏。支持最多 3 页，服务端限制整个 JSON 请求体为 3.5 MiB。
-- **从识别到交涉**。SSE 驱动三步激光扫描（定位脱敏 → 比对行情 → 合计自检）。结果页联动原单高亮与三段式可拉抽屉，Sum Check 支持原地改价重算，提供三档现场话术和 9:16 脱敏战报。
-- **4 层可归因 Eval**。分别检查组件、执行轨迹、结果、效率与回归。仓库附 15 组合成单、离线基线、对抗注入与 6 轮共 90 单次真实付费 API `--live` 多模型正交评测与 `v1.0 → v1.2` 回归记录（`v1.2` 实现 L2/L3 全指标达标：水分 F1 **100%**、安全误砍 **0%**、话术 **4.73–4.80/5**、均单成本 **¥0.023–0.0255**）。[评测报告](eval/reports/benchmark_report.md)
+- **阿里云 OCR 像素级极速两阶段链路（支持自动回退纯 VLM）**。配置阿里云 OCR 凭证后，零外部 SDK 签名调用 `RecognizeGeneral` 提取词块四边形坐标，先做倾角去偏行分组与确定性像素级隐私遮蔽，再由纯文本 LLM 按词块 ID 归组并求精确并集行框；未配置或异常时无缝回退 Stage 1 视觉模型。实测真实车主折叠/倾斜工单整单耗时压至 **13.3–16.1 秒**（较纯 VLM 提速 **2.8–3.2×**），宝马 X3（9/9 项、6/6 隐私全盖）与红旗 EQM5（13/13 项、8/8 隐私全盖）实现像素级贴合与合计零偏差。Stage 2 只收脱敏结构化文本，命中安全护栏强制覆写为「需索证核实」并取消默认勾选，离线安全误砍率 **0%**。
+- **移动优先 PWA 拍单与端前脱敏**。原生 Web App Manifest（`standalone` 全屏、桌面图标、安全区避让与 `16px` 防 iOS 聚焦放大）。全屏深色拍单页支持手机后置取景（带系统原相机兜底）与桌面静默选图/拖拽，拍后支持 **90° 旋转**（同步旋转涂抹坐标）、最多 3 页连拍与按需展开端前手动打码；图片长边压缩至 ≤ 1440 px、每页 < 400 KB，服务端限制整个 JSON 请求体为 3.5 MiB。
+- **极简审单画布、全屏看原图调框与对话流副驾**。SSE 驱动三步激光扫描；报告页上半屏专注定位核对（统一焦点色、点空白取消高亮、与三段式可拉抽屉双向联动），点击右下角高对比悬浮「查看原图」进入全屏预览（继承隐私遮罩且可切换、支持放大与 4 角拉框确认重识 `/api/audit/recheck-item`）。Sum Check 支持原地改价重算，底部整合对话流现场沟通副驾与 9:16 脱敏战报。
+- **4 层可归因 Eval 与自动化防线**。分别检查组件、执行轨迹、结果、效率与回归；仓库附 15 组合成单、离线基线、对抗注入与 6 轮共 90 单次真实付费 API `--live` 多模型正交评测与 `v1.0 → v1.2` 回归记录（`v1.2` 水分 F1 **100%**、安全误砍 **0%**、话术 **4.73–4.80/5**、均单成本 **¥0.023–0.0255**），并配备 **339 项自动化回归测试**（TS `222/222` + Python `117/117`）。[评测报告](eval/reports/benchmark_report.md) · [迭代日志](docs/PROJECT_LOG.md)
 
 ## 技术栈与目录
 
@@ -39,6 +39,7 @@ curl -NsS 'http://localhost:3000/api/audit/sample?key=corolla&fast=1'
 | `QUOTERAZOR_STAGE1_PROVIDER` / `QUOTERAZOR_STAGE1_MODEL` | Stage 1 视觉供应商与模型 ID |
 | `QUOTERAZOR_STAGE2_PROVIDER` / `QUOTERAZOR_STAGE2_MODEL` | Stage 2 推理供应商与模型 ID |
 | `GOOGLE_GENERATIVE_AI_API_KEY`、`OPENROUTER_API_KEY`、`OPENAI_API_KEY`、`DEEPSEEK_API_KEY`、`DASHSCOPE_API_KEY` | 只填所选供应商的 Key。对应 `google`、`openrouter`、`openai`、`deepseek`、`dashscope` |
+| `ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET` | 可选（强烈推荐）。配置后自动启用阿里云 OCR 像素级极速通道（默认 `ALIYUN_OCR_ACTION=RecognizeGeneral`），车况预识别 0 VLM Token、行框像素级贴合且整单提速 2.8–3.2× |
 | `OPENAI_BASE_URL` | 使用 `openai-compatible` 时必填，配合 `OPENAI_API_KEY`。也可覆盖 `openai` 的端点 |
 | `TAVILY_API_KEY` | 可选。提供后启用按需联网核价，缺省时走降级路径 |
 | `QUOTERAZOR_DEMO_PASSCODE` | 可选。公网作品集演示防刷口令：配置后 3 份内置样单继续免费免口令开放，真实审单（`POST /api/audit`）需在前端输入匹配口令才放行 |

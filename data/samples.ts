@@ -198,7 +198,7 @@ const rows: Record<AuditSampleKey, SampleRow[]> = {
       matchedStandardId: "oil_filter_service", verdict: "standard_keep",
       fairPriceMin: 400, fairPriceMax: 600, isSafetyRelated: false,
       plainReason: "2万公里小保养核心必做项，报价处于合理区间。",
-      citationNote: "依据：保养手册周期 · 市场基准库（合资 4S 常规 400–600 元）· 高置信（OCR 0.98）",
+      citationNote: "依据：保养手册周期 · 合资 4S 常规市场参考 400–600 元",
     },
     {
       id: "c2", seq: 2, rawName: "发动机内部深度清洗套餐",
@@ -207,7 +207,7 @@ const rows: Record<AuditSampleKey, SampleRow[]> = {
       matchedStandardId: "engine_internal_flush", verdict: "suggest_cut",
       fairPriceMin: 0, fairPriceMax: 0, isSafetyRelated: false,
       plainReason: "2万公里常规免做，非手册项且强清洗剂反有伤油封风险。",
-      citationNote: "依据：国标 GB/T 18344 · 按需联网核价 [engine_internal_flush] · 中置信（无症状时常规免做）",
+      citationNote: "依据：无故障或异常抖动时常规免做（结合随车手册与行业养护规范）",
       symptomReason: "已触发安全熔断：存在抖动/故障灯时，请先索要故障码或内窥镜照片核实（合理价 150–300 元）。",
     },
     {
@@ -217,7 +217,7 @@ const rows: Record<AuditSampleKey, SampleRow[]> = {
       matchedStandardId: "throttle_clean", verdict: "suggest_cut",
       fairPriceMin: 0, fairPriceMax: 0, isSafetyRelated: false,
       plainReason: "怠速平稳、无加速无力时无需清洗，外店清洗仅 80–120 元。",
-      citationNote: "依据：行业实证 · 市场基准库 [throttle_clean] · 高置信",
+      citationNote: "依据：怠速正常时常规免做，外店合理工时参考 80–120 元",
       symptomReason: "已触发安全熔断：请让技师展示节气门脏污实拍照片后再决定（合理工时 80–150 元）。",
     },
     {
@@ -227,7 +227,7 @@ const rows: Record<AuditSampleKey, SampleRow[]> = {
       matchedStandardId: "catalytic_clean", verdict: "suggest_cut",
       fairPriceMin: 0, fairPriceMax: 0, isSafetyRelated: false,
       plainReason: "无排放故障灯报警无需添加剂，劣质药水易堵颗粒捕捉器。",
-      citationNote: "依据：保养手册周期 · 基准库 [catalytic_clean] · 高置信",
+      citationNote: "依据：保养手册周期（无排放故障报警无需额外添加剂）",
     },
     {
       id: "c5", seq: 5, rawName: "空调管路臭氧杀菌 + 空调滤芯",
