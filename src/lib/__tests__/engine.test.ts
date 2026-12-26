@@ -24,9 +24,10 @@ import {
 import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
-  CaptureSheet, computeAuditSummary, CopilotChatSheet, CopyButton, DraggableAuditDrawer, elements, GarageSheet,
-  LaserScanTransition, OriginalReceiptModal, PmTelemetrySheet, QuoteRazorApp, renderProbe, renderSheetProbe,
-  rotateStroke90, SpatialReceiptCanvas, validateVehicleInputs,
+  CaptureSheet, clampLightboxZoom, computeAuditSummary, computePinchZoom, CopilotChatSheet, CopyButton, CycleGuideSheet,
+  DraggableAuditDrawer, elements, GarageSheet, HomeDashboard, LaserScanTransition, OriginalReceiptModal,
+  PmTelemetrySheet, PriceLookupSheet, QuoteRazorApp, renderProbe, renderSheetProbe, rotateStroke90, SharePosterSheet,
+  SpatialReceiptCanvas, validateVehicleInputs,
 } from "./react-fixture.ts";
 import manifest from "../../app/manifest.ts";
 
@@ -219,14 +220,14 @@ test("rotatePage90 rotates 90 degrees clockwise and swaps page dimensions", asyn
   assert.deepEqual(ops[1], ["rotate", Math.PI / 2]);
 });
 
-test("capture uses full-screen camera viewfinder and collapses manual brush until requested", t => {
+test("capture uses full-screen camera viewfinder, omits post-capture green banner, and collapses manual brush until requested", t => {
   const props = { open: true, onClose() {}, onTrySample() {}, onSubmitPages() {} };
   const empty = renderToStaticMarkup(createElement(CaptureSheet, { ...props, passcodeRequired: true }));
   assert.match(empty, /qr-camera-overlay/);
   assert.match(empty, /相册/);
   assert.match(empty, /示例单/);
   assert.match(empty, /type="password"/);
-  assert.doesNotMatch(empty, /paper-sheet|保养预估单|<img|<canvas|画笔粗细|报价单缩放|去审单/);
+  assert.doesNotMatch(empty, /paper-sheet|保养预估单|<img|<canvas|画笔粗细|报价单缩放|开始核价/);
 
   const loaded = renderProbe(t, () => {
     const wrapper = CaptureSheet({ ...props, initialPages: [page] })!;
@@ -236,8 +237,8 @@ test("capture uses full-screen camera viewfinder and collapses manual brush unti
   assert.match(html(), /待审计报价单第 1 页/);
   assert.match(html(), /90°/);
   assert.match(html(), /手动打码/);
-  assert.match(html(), /去审单/);
-  assert.doesNotMatch(html(), /画笔粗细|报价单缩放|paper-sheet|type="password"/);
+  assert.match(html(), /开始核价/);
+  assert.doesNotMatch(html(), /qr-cam-auto-privacy|报告展示时系统也将尽力自动遮蔽|画笔粗细|报价单缩放|paper-sheet|type="password"/);
 
   const maskBtn = elements(loaded.current).find(node => node.type === "button" && node.props["aria-pressed"] === false &&
     renderToStaticMarkup(node).includes("手动打码"))!;
@@ -304,7 +305,7 @@ test("audit copilot follows the current summary and tone and appends or clears c
   assert.ok(html().includes(teleprompterStatus(summary)));
   assert.ok(html().includes(buildTeleprompterScript(summary, "gentle")));
   assert.doesNotMatch(html(), /<input|<textarea|清空追问|顾问说：|礼貌内行/);
-  clickButton(chat.current, "法规硬刚");
+  clickButton(chat.current, "依据条款");
   assert.ok(html().includes(buildTeleprompterScript(summary, "firmLegal")));
   summary = computeAuditSummary(SAMPLES.corolla, { symptomActive: true, checked: {}, editedPrices: {} });
   chat.render();
@@ -330,10 +331,10 @@ test("audit copilot follows the current summary and tone and appends or clears c
 test("pre-visit copilot filters chips by category without losing the conversation", t => {
   const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
   const html = () => renderToStaticMarkup(chat.current);
-  assert.match(html(), /4S 防宰反击库/);
-  assert.match(html(), /进店前先心里有底/);
-  assert.match(html(), /点选上方顾问常见话术，即刻生成带依据的反击回复/);
-  assert.doesNotMatch(html(), /<input|<textarea|法规硬刚|顾问说：|下一阶段接入/);
+  assert.match(html(), /现场沟通话术/);
+  assert.match(html(), /进店前提前备好应对思路/);
+  assert.match(html(), /点选上方常见场景，即刻生成带依据的沟通参考/);
+  assert.doesNotMatch(html(), /<input|<textarea|依据条款|法规硬刚|顾问说：|下一阶段接入/);
   for (const card of STANDALONE_REBUTTALS) assert.ok(html().includes(card.advisorClaim));
   clickButton(chat.current, "新能源");
   for (const card of STANDALONE_REBUTTALS) assert.equal(html().includes(card.advisorClaim), card.cat === "ev");
@@ -344,13 +345,45 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   assertReply(chat.current, ev);
 });
 
-test("pre-launch polish keeps home clean (no dead V2/raw enums), hides struck original when no savings, and shows presets only on Home", () => {
+test("home IA upgrade separates unconfirmed new-user state from returning history state and keeps utility boundaries honest", () => {
   const app = renderToStaticMarkup(createElement(QuoteRazorApp));
-  assert.doesNotMatch(app, /购车预算|V2 规划|单方车主立场/);
+  assert.doesNotMatch(app, /购车预算|V2 规划|单方车主立场|savings-hero|累计可拦截水分|丰田卡罗拉 1\.2T · 小保养节点/);
+  assert.match(app, /4S 报价单<br\/>签单前逐项核价/);
+  assert.match(app, /拍照 \/ 上传报价单/);
+  assert.match(app, /添加我的车况/);
+  assert.match(app, /暂无报价单？先看 3 份示例单/);
   assert.match(app, /保养周期查/);
   assert.match(app, /单项比价查/);
+  assert.match(app, /沟通话术/);
   assert.match(app, /切换保时捷竞速银浅色/);
   assert.doesNotMatch(JSON.stringify(SAMPLES), /\[engine_internal_flush\]|\[throttle_clean\]|\[catalytic_clean\]/);
+
+  const returningHome = renderToStaticMarkup(createElement(HomeDashboard, {
+    vehicleContext: SAMPLE_META.bmw.vehicleContext,
+    vehicleConfirmed: true,
+    recentQuotes: [{
+      id: "r1", title: "宝马 325Li · 拍单核价", subtitle: "42,300 km · 3年 · 原单 ¥4,680",
+      pageCount: 2, stage: "major", storeSavings: 1260, verdicts: ["standard_keep", "suggest_cut"],
+    }],
+    onCapture() {}, onOpenUtility() {}, onOpenSample() {}, onOpenRecent() {},
+  }));
+  assert.match(returningHome, /宝马 325Li · 大保养窗口/);
+  assert.match(returningHome, /我的核价记录/);
+  assert.match(returningHome, /示例报价单/);
+  assert.match(returningHome, /sample-trio/);
+  assert.match(returningHome, /少付 ¥1,260/);
+  assert.doesNotMatch(returningHome, /添加我的车况|暂无报价单？|省 ¥1,260/);
+
+  const boundaryText = /仅提供常见车系档位参考；想结合里程车龄逐行核对实际报价，直接拍报价单。/;
+  assert.match(renderToStaticMarkup(createElement(CycleGuideSheet, { open: true, onClose() {} })), boundaryText);
+  assert.match(renderToStaticMarkup(createElement(PriceLookupSheet, { open: true, onClose() {} })), boundaryText);
+
+  const unconfirmedGarage = renderToStaticMarkup(createElement(GarageSheet, {
+    open: true, vehicleConfirmed: false, vehicleContext: SAMPLE_META.corolla.vehicleContext, onSave() {}, onClose() {},
+  }));
+  assert.match(unconfirmedGarage, /添加我的车况/);
+  assert.match(unconfirmedGarage, /待补全车况/);
+  assert.doesNotMatch(unconfirmedGarage, /value="20410"|value="1\.5"/);
 
   const homeGarage = renderToStaticMarkup(createElement(GarageSheet, {
     open: true, vehicleContext: vehicle, onSave() {}, onClose() {},
@@ -361,6 +394,13 @@ test("pre-launch polish keeps home clean (no dead V2/raw enums), hides struck or
     open: true, editingLiveReport: true, vehicleContext: vehicle, onSave() {}, onClose() {},
   }));
   assert.doesNotMatch(editGarage, /丰田卡罗拉 1\.2T/);
+
+  const poster = renderToStaticMarkup(createElement(SharePosterSheet, {
+    open: true, onClose() {}, result: SAMPLES.corolla, summary: computeAuditSummary(SAMPLES.corolla),
+  }));
+  assert.match(poster, /脱敏核价清单/);
+  assert.match(poster, /保存核价清单/);
+  assert.doesNotMatch(poster, /小红书/);
 
   const guardedReport = renderToStaticMarkup(createElement(DraggableAuditDrawer, {
     result: SAMPLES.corolla, review: { checked: {}, editedPrices: {}, symptomActive: true },
@@ -436,8 +476,10 @@ test("multi-page original viewer clears crop selection on pages without recogniz
   });
   const html = () => renderToStaticMarkup(modal.current);
   assert.match(html(), /确认重识 #2/);
+  assert.doesNotMatch(html(), /qr-lightbox-hint|正在调整/);
   const page2Btn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("第 2 页"))!;
   act(() => page2Btn.props.onClick());
+  assert.match(html(), /qr-lightbox-empty-note/);
   assert.match(html(), /当前页暂无可框选的识别项/);
   assert.match(html(), /disabled=""[^>]*>本页无可重识项/);
   assert.doesNotMatch(html(), /ReactCrop__crop-selection/);
@@ -445,10 +487,181 @@ test("multi-page original viewer clears crop selection on pages without recogniz
   const page1Btn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("第 1 页"))!;
   act(() => page1Btn.props.onClick());
   assert.match(html(), /ReactCrop__crop-selection/);
+  assert.doesNotMatch(html(), /qr-lightbox-empty-note/);
   fallbackMode = true;
   modal.render();
   assert.doesNotMatch(html(), /ReactCrop__crop-selection|确认重识/);
   assert.equal(rechecks, 0);
+});
+
+test("original receipt modal supports continuous 2-pointer pinch zoom (1x-3x), preserves batched focal anchor, accumulates small trackpad wheel deltas and locks crop mode at 100%", t => {
+  assert.equal(clampLightboxZoom(0.4), 1);
+  assert.equal(clampLightboxZoom(3.8), 3);
+  assert.equal(computePinchZoom(1, 100, 175), 1.75);
+  assert.equal(computePinchZoom(2, 100, 200), 3);
+  assert.equal(computePinchZoom(2, 100, 20), 1);
+
+  let wheelHandler: ((event: Partial<WheelEvent>) => void) | undefined;
+  const touchHandlers: Record<string, (event: { touches: Array<{ identifier: number; clientX: number; clientY: number }>; preventDefault: () => void }) => void> = {};
+  Object.assign(globalThis, {
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame() {},
+  });
+  const insideNode = {};
+  const outsideNode = {};
+  const mockStage = {
+    scrollLeft: 0,
+    scrollTop: 0,
+    clientHeight: 600,
+    contains: (node: unknown) => node === insideNode,
+    getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    querySelectorAll: () => [],
+    addEventListener(type: string, cb: (...args: never[]) => void) {
+      if (type === "wheel") wheelHandler = cb as unknown as (event: Partial<WheelEvent>) => void;
+      if (type.startsWith("touch")) touchHandlers[type] = cb as unknown as typeof touchHandlers[string];
+    },
+    removeEventListener() {},
+  };
+
+  const modal = renderProbe(t, () => {
+    const wrapper = OriginalReceiptModal({
+      open: true, initialMode: "view", initialItemId: "c2",
+      pages: [page], stage1: SAMPLES.corolla.stage1, defaultMaskPii: true,
+      onAdjustBox() {}, onRecheckItem: async () => true, onClose() {},
+    })!;
+    const rendered = wrapper.type(wrapper.props);
+    const stageNode = elements(rendered).find(node => node.props.className === "qr-lightbox-stage");
+    if (stageNode?.props.ref) stageNode.props.ref.current = mockStage;
+    return rendered;
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "requestAnimationFrame");
+    Reflect.deleteProperty(globalThis, "cancelAnimationFrame");
+  });
+  const html = () => renderToStaticMarkup(modal.current);
+  const stage = () => elements(modal.current).find(node => node.props.className === "qr-lightbox-stage")!;
+
+  assert.match(html(), />100%<\/span>/);
+  // Account for 12px fixed stage padding: symmetric pinch around (162, 212) (= photo-local 150, 200) must anchor scroll at (150, 200).
+  Object.assign(window, { getComputedStyle: () => ({ paddingLeft: "12px", paddingTop: "12px" }) });
+  act(() => {
+    stage().props.onPointerDown({ pointerId: 1, pointerType: "touch", clientX: 112, clientY: 212 });
+    stage().props.onPointerDown({ pointerId: 2, pointerType: "touch", clientX: 212, clientY: 212 });
+    stage().props.onPointerMove({ pointerId: 1, pointerType: "touch", clientX: 62, clientY: 212 });
+    stage().props.onPointerMove({ pointerId: 2, pointerType: "touch", clientX: 262, clientY: 212 });
+  });
+  assert.match(html(), />200%<\/span>/);
+  assert.match(html(), /width:200%/);
+  assert.equal(Math.round(mockStage.scrollLeft), 150);
+  assert.equal(Math.round(mockStage.scrollTop), 200);
+
+  // Batched horizontal 2-finger pan at scrollTop=0 must not drift vertically from intermediate clamping.
+  act(() => {
+    stage().props.onPointerUp({ pointerId: 1 });
+    stage().props.onPointerUp({ pointerId: 2 });
+  });
+  mockStage.scrollLeft = 100;
+  mockStage.scrollTop = 0;
+  act(() => {
+    stage().props.onPointerDown({ pointerId: 10, pointerType: "touch", clientX: 100, clientY: 250 });
+    stage().props.onPointerDown({ pointerId: 11, pointerType: "touch", clientX: 200, clientY: 250 });
+    stage().props.onPointerMove({ pointerId: 10, pointerType: "touch", clientX: 120, clientY: 250 });
+    stage().props.onPointerMove({ pointerId: 11, pointerType: "touch", clientX: 220, clientY: 250 });
+    stage().props.onPointerUp({ pointerId: 10 });
+    stage().props.onPointerUp({ pointerId: 11 });
+  });
+  assert.equal(Math.round(mockStage.scrollLeft), 80);
+  assert.equal(Math.round(mockStage.scrollTop), 0);
+
+  // Adding a 3rd finger and lifting one of the original pair rebases the active pair without an abrupt zoom jump.
+  act(() => {
+    stage().props.onPointerDown({ pointerId: 20, pointerType: "touch", clientX: 100, clientY: 200 });
+    stage().props.onPointerDown({ pointerId: 21, pointerType: "touch", clientX: 200, clientY: 200 });
+    stage().props.onPointerDown({ pointerId: 22, pointerType: "touch", clientX: 350, clientY: 200 });
+    stage().props.onPointerUp({ pointerId: 20 });
+    stage().props.onPointerMove({ pointerId: 22, pointerType: "touch", clientX: 350, clientY: 200 });
+  });
+  assert.match(html(), />200%<\/span>/);
+  act(() => {
+    stage().props.onPointerMove({ pointerId: 22, pointerType: "touch", clientX: 425, clientY: 200 });
+  });
+  assert.match(html(), />300%<\/span>/);
+  assert.match(html(), /width:300%/);
+  act(() => {
+    stage().props.onPointerUp({ pointerId: 21 });
+    stage().props.onPointerUp({ pointerId: 22 });
+  });
+
+  // Reset to 100% and verify separate commits with integer-rounded scroll preserve focal anchor & deltaMode normalization.
+  const zoomOutBtn = () => elements(modal.current).find(node => node.type === "button" && node.props["aria-label"] === "缩小")!;
+  for (let i = 0; i < 4; i++) act(() => zoomOutBtn().props.onClick());
+  assert.match(html(), />100%<\/span>/);
+  assert.ok(wheelHandler);
+  mockStage.scrollLeft = 0;
+  mockStage.scrollTop = 0;
+  for (let i = 0; i < 50; i++) {
+    act(() => {
+      wheelHandler!({ ctrlKey: true, deltaMode: 0, deltaY: -1, clientX: 112, clientY: 212, preventDefault() {} });
+    });
+    mockStage.scrollLeft = Math.round(mockStage.scrollLeft);
+    mockStage.scrollTop = Math.round(mockStage.scrollTop);
+  }
+  assert.match(html(), />122%<\/span>/);
+  assert.ok(mockStage.scrollLeft >= 20 && mockStage.scrollLeft <= 24, `expected ~22px horizontal scroll, got ${mockStage.scrollLeft}`);
+  assert.ok(mockStage.scrollTop >= 42 && mockStage.scrollTop <= 46, `expected ~44px vertical scroll, got ${mockStage.scrollTop}`);
+
+  // Ignore touches originating outside the receipt stage (e.g., resting on footer).
+  act(() => {
+    touchHandlers.touchstart?.({
+      touches: [
+        { identifier: 40, clientX: 100, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+        { identifier: 41, clientX: 200, clientY: 200, target: outsideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+      ],
+      preventDefault() {},
+    });
+    touchHandlers.touchmove?.({
+      touches: [
+        { identifier: 40, clientX: 50, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+        { identifier: 41, clientX: 300, clientY: 200, target: outsideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+      ],
+      preventDefault() {},
+    });
+  });
+  assert.match(html(), />122%<\/span>/);
+
+  // Recover pinch via native TouchEvents even after 1-finger scroll cancels pointer #1.
+  act(() => {
+    stage().props.onPointerDown({ pointerId: 30, pointerType: "touch", clientX: 100, clientY: 200 });
+    stage().props.onPointerCancel({ pointerId: 30 });
+    touchHandlers.touchstart?.({
+      touches: [
+        { identifier: 30, clientX: 100, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+        { identifier: 31, clientX: 200, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+      ],
+      preventDefault() {},
+    });
+    touchHandlers.touchmove?.({
+      touches: [
+        { identifier: 30, clientX: 50, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+        { identifier: 31, clientX: 250, clientY: 200, target: insideNode } as unknown as { identifier: number; clientX: number; clientY: number },
+      ],
+      preventDefault() {},
+    });
+    touchHandlers.touchend?.({ touches: [], preventDefault() {} });
+  });
+  assert.match(html(), />244%<\/span>/);
+
+  // Entering crop mode locks photo width at 100%, exposes screen-reader active item identity, and ignores pinch gestures.
+  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("框选重识"))!;
+  act(() => enterCrop.props.onClick());
+  assert.match(html(), /width:100%/);
+  assert.match(html(), /已选中第 2 项：/);
+  act(() => {
+    stage().props.onPointerDown({ pointerId: 3, pointerType: "touch", clientX: 100, clientY: 100 });
+    stage().props.onPointerDown({ pointerId: 4, pointerType: "touch", clientX: 200, clientY: 100 });
+    stage().props.onPointerMove({ pointerId: 4, pointerType: "touch", clientX: 400, clientY: 100 });
+  });
+  assert.match(html(), /width:100%/);
 });
 
 test("full-screen original viewer inherits privacy mask, switches to crop mode, preserves fractional nudges and confirms recheck", async t => {
@@ -798,7 +1011,8 @@ test("garage edits rerun only live reports and preserve pages, detection usage a
   assert.equal(props(DraggableAuditDrawer).onRecheckItem, undefined);
   act(() => props(DraggableAuditDrawer).onEditVehicle());
   assert.deepEqual(props(GarageSheet).vehicleContext, SAMPLE_META.bmw.vehicleContext);
-  assert.doesNotMatch(garage(), /重新审单/);
+  assert.match(garage(), /示例车况 · 保存后用于下次拍单/);
+  assert.doesNotMatch(garage(), /重新审单|我的车辆信息/);
   act(() => props(GarageSheet).onSave(vehicle));
   assert.equal(audits.length, 3);
   assert.equal(app.current[0].props.toast.message, "已保存车况，下次拍单时生效。");

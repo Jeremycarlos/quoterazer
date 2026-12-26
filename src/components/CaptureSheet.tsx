@@ -495,7 +495,7 @@ function CaptureFullscreen({
           </div>
           <button type="button" className="qr-cam-sys-fallback" disabled={busy !== null || maxed}
             onClick={() => cameraInput.current?.click()}>
-            拍不清？切系统原相机
+            切换系统相机
           </button>
         </> : <>
           <div className="qr-cam-brackets muted" aria-hidden="true">
@@ -576,7 +576,7 @@ function CaptureFullscreen({
           disabled={busy !== null} onClick={() => setActiveId(page.id)}>第 {page.pageIndex + 1} 页</button>)}
       </div>}
 
-      {maskMode ? <div className="qr-cam-brush-panel">
+      {maskMode && <div className="qr-cam-brush-panel">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1" role="group" aria-label="涂抹画笔粗细调节">
             <span className="text-[11px] text-slate-300">画笔</span>
@@ -605,8 +605,6 @@ function CaptureFullscreen({
           {zoom > 1 && <button type="button" className={`qr-cam-pill-btn !px-2 !py-0.5 text-[11px] ${dragMode ? "active" : ""}`}
             aria-pressed={dragMode} onClick={() => setDragMode(v => !v)}>{dragMode ? "拖动中" : "拖动"}</button>}
         </div>
-      </div> : <div className="qr-cam-auto-privacy">
-        上传前可点右上角「手动打码」遮挡车牌、姓名与手机号；报告展示时系统也将尽力自动遮蔽隐私字段
       </div>}
 
       <div ref={viewport} className="qr-cam-preview-scroll">
@@ -623,6 +621,7 @@ function CaptureFullscreen({
 
       {error && <p className="px-4 pb-1 text-center text-xs text-[var(--cut)]" role="alert">{error}</p>}
       {passcodeBar}
+      {!maskMode && <p className="px-4 pb-1.5 text-center text-[10.5px] text-slate-400">如需上传前遮挡隐私，请先点右上角「手动打码」</p>}
 
       <footer className="qr-cam-confirm-foot">
         <button type="button" className="qr-cam-foot-sec" disabled={busy !== null} onClick={removePage}>
@@ -635,7 +634,7 @@ function CaptureFullscreen({
         <button type="button" className="qr-cam-foot-cta"
           disabled={busy !== null || (passcodeRequired && !demoPasscode.trim())}
           onClick={() => void submit()}>
-          {busy === "submitting" ? "合成中…" : "去审单"}
+          {busy === "submitting" ? "合成中…" : "开始核价"}
         </button>
       </footer>
     </>}

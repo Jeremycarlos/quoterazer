@@ -36,7 +36,8 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
   return <PhoneFrameShell theme={theme} onThemeChange={setTheme} screen={screen}
     sampleKey={sampleKey} onSampleChange={key => startSampleAudit(key, false)}
     onStageAction={handleStageAction} fallbackMode={workflow.fallbackMode} toast={workflow.toast}>
-    {screen === "home" && <HomeDashboard theme={theme} onThemeChange={setTheme} vehicleContext={vehicleContext} sampleKey={sampleKey}
+    {screen === "home" && <HomeDashboard theme={theme} onThemeChange={setTheme} vehicleContext={vehicleContext}
+      vehicleConfirmed={workflow.vehicleConfirmed} sampleKey={sampleKey}
       recentQuotes={workflow.recentQuotes} onOpenRecent={workflow.openRecent}
       onCapture={openCapture} onOpenUtility={setActiveUtility} onOpenSample={startSampleAudit} onToast={showToast} />}
 
@@ -99,8 +100,10 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
     <CycleGuideSheet open={activeUtility === "cycle"} onClose={closeUtility} vehicleTier={vehicleContext.vehicleTier} />
     <PriceLookupSheet open={activeUtility === "price"} onClose={closeUtility} />
     <GarageSheet open={activeUtility === "garage"} onClose={closeUtility}
-      pendingAudit={pendingPages.length > 0} detectedVehicle={workflow.detectedVehicle}
-      editingLiveReport={workflow.editingLiveReport} vehicleContext={workflow.reportVehicle ?? vehicleContext}
+      vehicleConfirmed={workflow.vehicleConfirmed} pendingAudit={pendingPages.length > 0} detectedVehicle={workflow.detectedVehicle}
+      editingLiveReport={workflow.editingLiveReport}
+      viewingSampleReport={screen === "report" && !workflow.editingLiveReport}
+      vehicleContext={workflow.reportVehicle ?? vehicleContext}
       onSave={workflow.saveVehicle} />
     <CopilotChatSheet open={activeUtility === "rebuttal"} onClose={closeUtility}
       summary={summary ?? undefined} rebuttalCards={activeResult?.stage2.rebuttalCards} />

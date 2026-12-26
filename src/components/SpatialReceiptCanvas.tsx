@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent } from "react";
 import { Crop, Eye, EyeOff, LockKeyhole, Maximize2, Minus, Plus, RotateCcw, X } from "lucide-react";
 import { ReactCrop, type PercentCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
@@ -250,8 +250,21 @@ export interface OriginalReceiptModalProps {
   onClose: () => void;
 }
 
-const MAX_LIGHTBOX_ZOOM = 2.5;
+export const MIN_LIGHTBOX_ZOOM = 1;
+export const MAX_LIGHTBOX_ZOOM = 3;
 const LIGHTBOX_ZOOM_STEP = 0.5;
+
+export function clampLightboxZoom(value: number): number {
+  if (!Number.isFinite(value)) return MIN_LIGHTBOX_ZOOM;
+  return Math.min(MAX_LIGHTBOX_ZOOM, Math.max(MIN_LIGHTBOX_ZOOM, value));
+}
+
+export function computePinchZoom(startZoom: number, startDistance: number, currentDistance: number): number {
+  if (!Number.isFinite(startDistance) || startDistance <= 0 || !Number.isFinite(currentDistance) || currentDistance <= 0) {
+    return clampLightboxZoom(startZoom);
+  }
+  return clampLightboxZoom(startZoom * (currentDistance / startDistance));
+}
 
 export function OriginalReceiptModal(props: OriginalReceiptModalProps) {
   if (!props.open || !props.pages.length) return null;
@@ -282,11 +295,36 @@ function OriginalReceiptModalBody({
   const stageRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const lastTap = useRef(0);
+  const zoomRef = useRef(zoom);
+  const committedZoomRef = useRef(zoom);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const touchPinchActiveRef = useRef(false);
+  const pinchRef = useRef<{
+    ids: [number, number];
+    startDistance: number;
+    startZoom: number;
+    startContentX: number;
+    startContentY: number;
+  } | null>(null);
+  const pendingScrollRef = useRef<{ left: number; top: number } | null>(null);
+  const wheelAnchorRef = useRef<{
+    startZoom: number;
+    clientX: number;
+    clientY: number;
+    contentX: number;
+    contentY: number;
+    expectedLeft: number;
+    expectedTop: number;
+  } | null>(null);
+  const justPinchedRef = useRef(false);
+  const pinchCooldownRef = useRef<number | undefined>(undefined);
+  zoomRef.current = zoom;
 
   useEffect(() => {
     const previous = typeof document === "undefined" ? null : document.activeElement;
     closeRef.current?.focus();
     return () => {
+      window.clearTimeout(pinchCooldownRef.current);
       if (typeof HTMLElement !== "undefined" && previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
@@ -297,6 +335,241 @@ function OriginalReceiptModalBody({
   // Strictly resolve crop selection against the currently displayed page so confirmation never rechecks a hidden page.
   const activeLine = effectiveMode === "crop" ? pageLines.find(line => line.id === cropItemId) : undefined;
   const isBusy = Boolean(recheckingItemId);
+
+  const getStagePadding = useCallback((stage: HTMLDivElement) => {
+    const style = typeof window !== "undefined" && typeof window.getComputedStyle === "function"
+      ? window.getComputedStyle(stage) : null;
+    return {
+      padX: Number.parseFloat(style?.paddingLeft ?? "0") || 0,
+      padY: Number.parseFloat(style?.paddingTop ?? "0") || 0,
+    };
+  }, []);
+
+  const commitZoomAndScroll = useCallback((nextRaw: number, targetScroll?: { left: number; top: number } | null) => {
+    const next = clampLightboxZoom(nextRaw);
+    const prev = zoomRef.current;
+    const stage = stageRef.current;
+    if (stage && targetScroll) {
+      if (next === committedZoomRef.current) {
+        pendingScrollRef.current = null;
+        stage.scrollLeft = targetScroll.left;
+        stage.scrollTop = targetScroll.top;
+      } else {
+        pendingScrollRef.current = targetScroll;
+      }
+    } else if (next <= MIN_LIGHTBOX_ZOOM && prev > MIN_LIGHTBOX_ZOOM) {
+      if (next === committedZoomRef.current && stage) {
+        pendingScrollRef.current = null;
+        stage.scrollLeft = 0;
+        stage.scrollTop = 0;
+      } else {
+        pendingScrollRef.current = { left: 0, top: 0 };
+      }
+    }
+    if (next !== prev) {
+      zoomRef.current = next;
+      setZoom(next);
+    }
+  }, []);
+
+  const applyZoom = useCallback((nextRaw: number, focal?: { clientX: number; clientY: number }, useWheelAnchor = false) => {
+    const next = clampLightboxZoom(nextRaw);
+    const prev = zoomRef.current;
+    const stage = stageRef.current;
+    if (stage && focal) {
+      const rect = stage.getBoundingClientRect();
+      const { padX, padY } = getStagePadding(stage);
+      const relX = focal.clientX - rect.left;
+      const relY = focal.clientY - rect.top;
+      if (useWheelAnchor) {
+        const currentLeft = pendingScrollRef.current?.left ?? stage.scrollLeft;
+        const currentTop = pendingScrollRef.current?.top ?? stage.scrollTop;
+        let anchor = wheelAnchorRef.current;
+        const sameCursor = anchor && Math.abs(anchor.clientX - focal.clientX) < 1 && Math.abs(anchor.clientY - focal.clientY) < 1;
+        const sameScroll = anchor && Math.abs(currentLeft - anchor.expectedLeft) <= 1.5 && Math.abs(currentTop - anchor.expectedTop) <= 1.5;
+        if (!anchor || !sameCursor || !sameScroll) {
+          anchor = {
+            startZoom: prev,
+            clientX: focal.clientX,
+            clientY: focal.clientY,
+            contentX: currentLeft + relX - padX,
+            contentY: currentTop + relY - padY,
+            expectedLeft: currentLeft,
+            expectedTop: currentTop,
+          };
+          wheelAnchorRef.current = anchor;
+        }
+        const ratio = anchor.startZoom > 0 ? next / anchor.startZoom : 1;
+        const left = Math.max(0, padX + anchor.contentX * ratio - relX);
+        const top = Math.max(0, padY + anchor.contentY * ratio - relY);
+        anchor.expectedLeft = left;
+        anchor.expectedTop = top;
+        commitZoomAndScroll(next, { left, top });
+        return;
+      }
+      wheelAnchorRef.current = null;
+      const baseLeft = pendingScrollRef.current?.left ?? stage.scrollLeft;
+      const baseTop = pendingScrollRef.current?.top ?? stage.scrollTop;
+      const ratio = prev > 0 ? next / prev : 1;
+      const left = Math.max(0, padX + (baseLeft + relX - padX) * ratio - relX);
+      const top = Math.max(0, padY + (baseTop + relY - padY) * ratio - relY);
+      commitZoomAndScroll(next, { left, top });
+      return;
+    }
+    wheelAnchorRef.current = null;
+    commitZoomAndScroll(next);
+  }, [commitZoomAndScroll, getStagePadding]);
+
+  useLayoutEffect(() => {
+    committedZoomRef.current = zoom;
+    const pending = pendingScrollRef.current;
+    const stage = stageRef.current;
+    if (!pending || !stage) return;
+    pendingScrollRef.current = null;
+    stage.scrollLeft = pending.left;
+    stage.scrollTop = pending.top;
+  }, [zoom]);
+
+  const initPinchBaseline = useCallback(() => {
+    if (pointersRef.current.size < 2) {
+      pinchRef.current = null;
+      return;
+    }
+    const [[id1, p1], [id2, p2]] = Array.from(pointersRef.current.entries());
+    wheelAnchorRef.current = null;
+    const startDistance = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    if (startDistance > 0) {
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const stage = stageRef.current;
+      const rect = stage?.getBoundingClientRect() ?? { left: 0, top: 0 };
+      const { padX, padY } = stage ? getStagePadding(stage) : { padX: 0, padY: 0 };
+      const baseLeft = pendingScrollRef.current?.left ?? stage?.scrollLeft ?? 0;
+      const baseTop = pendingScrollRef.current?.top ?? stage?.scrollTop ?? 0;
+      pinchRef.current = {
+        ids: [id1, id2],
+        startDistance,
+        startZoom: zoomRef.current,
+        startContentX: baseLeft + (midX - rect.left) - padX,
+        startContentY: baseTop + (midY - rect.top) - padY,
+      };
+      justPinchedRef.current = true;
+      window.clearTimeout(pinchCooldownRef.current);
+    } else {
+      pinchRef.current = null;
+    }
+  }, [getStagePadding]);
+
+  const applyActivePinch = useCallback(() => {
+    const pinch = pinchRef.current;
+    if (!pinch) return;
+    const p1 = pointersRef.current.get(pinch.ids[0]);
+    const p2 = pointersRef.current.get(pinch.ids[1]);
+    if (!p1 || !p2) return;
+    const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+    const next = computePinchZoom(pinch.startZoom, pinch.startDistance, dist);
+    const stage = stageRef.current;
+    if (stage) {
+      const rect = stage.getBoundingClientRect();
+      const { padX, padY } = getStagePadding(stage);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const ratio = pinch.startZoom > 0 ? next / pinch.startZoom : 1;
+      const left = Math.max(0, padX + pinch.startContentX * ratio - (midX - rect.left));
+      const top = Math.max(0, padY + pinch.startContentY * ratio - (midY - rect.top));
+      commitZoomAndScroll(next, { left, top });
+      return;
+    }
+    commitZoomAndScroll(next);
+  }, [commitZoomAndScroll, getStagePadding]);
+
+  useEffect(() => {
+    if (effectiveMode !== "view") {
+      pointersRef.current.clear();
+      touchPinchActiveRef.current = false;
+      pinchRef.current = null;
+      pendingScrollRef.current = null;
+      wheelAnchorRef.current = null;
+      return;
+    }
+    const stage = stageRef.current;
+    if (!stage) return;
+    function stageTouches(touches: TouchList) {
+      const list: Touch[] = [];
+      for (let i = 0; i < touches.length; i++) {
+        const touch = touches[i];
+        if (touch.target && typeof stage!.contains === "function" && !stage!.contains(touch.target as Node)) continue;
+        list.push(touch);
+      }
+      return list;
+    }
+    function syncTouches(list: Touch[]) {
+      pointersRef.current.clear();
+      for (const t of list) {
+        pointersRef.current.set(t.identifier, { x: t.clientX, y: t.clientY });
+      }
+    }
+    function handleWheel(event: WheelEvent) {
+      if (!(event.ctrlKey || event.metaKey) || !event.deltaY) return;
+      event.preventDefault();
+      const pixelDelta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 120 : event.deltaY;
+      const clampedDelta = Math.max(-80, Math.min(80, pixelDelta));
+      const factor = Math.exp(-clampedDelta * 0.004);
+      applyZoom(zoomRef.current * factor, { clientX: event.clientX, clientY: event.clientY }, true);
+    }
+    // Native TouchEvents recover both fingers even if 1-finger scrolling already dispatched pointercancel on finger #1.
+    function handleTouchStart(event: TouchEvent) {
+      const active = stageTouches(event.touches);
+      if (active.length < 2) return;
+      event.preventDefault();
+      touchPinchActiveRef.current = true;
+      syncTouches(active);
+      if (!pinchRef.current || !pinchRef.current.ids.every(id => pointersRef.current.has(id))) {
+        initPinchBaseline();
+      }
+    }
+    function handleTouchMove(event: TouchEvent) {
+      const active = stageTouches(event.touches);
+      if (active.length < 2) return;
+      event.preventDefault();
+      touchPinchActiveRef.current = true;
+      syncTouches(active);
+      if (!pinchRef.current || !pinchRef.current.ids.every(id => pointersRef.current.has(id))) {
+        initPinchBaseline();
+        return;
+      }
+      applyActivePinch();
+    }
+    function handleTouchEnd(event: TouchEvent) {
+      if (!touchPinchActiveRef.current) return;
+      const active = stageTouches(event.touches);
+      syncTouches(active);
+      if (active.length >= 2) {
+        if (!pinchRef.current || !pinchRef.current.ids.every(id => pointersRef.current.has(id))) {
+          initPinchBaseline();
+        }
+        return;
+      }
+      pinchRef.current = null;
+      if (active.length === 0) {
+        touchPinchActiveRef.current = false;
+        window.clearTimeout(pinchCooldownRef.current);
+        pinchCooldownRef.current = window.setTimeout(() => { justPinchedRef.current = false; }, 280);
+      }
+    }
+    stage.addEventListener("wheel", handleWheel, { passive: false });
+    stage.addEventListener("touchstart", handleTouchStart, { passive: false });
+    stage.addEventListener("touchmove", handleTouchMove, { passive: false });
+    stage.addEventListener("touchend", handleTouchEnd);
+    stage.addEventListener("touchcancel", handleTouchEnd);
+    return () => {
+      stage.removeEventListener("wheel", handleWheel);
+      stage.removeEventListener("touchstart", handleTouchStart);
+      stage.removeEventListener("touchmove", handleTouchMove);
+      stage.removeEventListener("touchend", handleTouchEnd);
+      stage.removeEventListener("touchcancel", handleTouchEnd);
+    };
+  }, [effectiveMode, applyZoom, initPinchBaseline, applyActivePinch]);
 
   useEffect(() => {
     if (effectiveMode !== "crop" || !activeLine?.id) return;
@@ -316,6 +589,33 @@ function OriginalReceiptModalBody({
     });
     return () => cancelAnimationFrame(frame);
   }, [effectiveMode, activeLine?.id, activePage.pageIndex]);
+
+  function handleStagePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (effectiveMode !== "view" || event.pointerType === "mouse" || touchPinchActiveRef.current) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (!pinchRef.current && pointersRef.current.size >= 2) {
+      initPinchBaseline();
+    }
+  }
+
+  function handleStagePointerMove(event: PointerEvent<HTMLDivElement>) {
+    if (effectiveMode !== "view" || touchPinchActiveRef.current || !pointersRef.current.has(event.pointerId)) return;
+    pointersRef.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const pinch = pinchRef.current;
+    if (!pinch || !pinch.ids.includes(event.pointerId)) return;
+    applyActivePinch();
+  }
+
+  function handleStagePointerEnd(event: PointerEvent<HTMLDivElement>) {
+    if (touchPinchActiveRef.current || !pointersRef.current.delete(event.pointerId)) return;
+    if (pinchRef.current?.ids.includes(event.pointerId)) {
+      initPinchBaseline();
+    }
+    if (pointersRef.current.size === 0 && justPinchedRef.current) {
+      window.clearTimeout(pinchCooldownRef.current);
+      pinchCooldownRef.current = window.setTimeout(() => { justPinchedRef.current = false; }, 280);
+    }
+  }
 
   function enterCropFor(itemId: string) {
     if (!canCrop || isBusy) return;
@@ -350,8 +650,12 @@ function OriginalReceiptModalBody({
   }
 
   function switchPage(nextPageIndex: number) {
+    if (nextPageIndex === activePage.pageIndex) return;
     setPageIndex(nextPageIndex);
     setDraft(null);
+    wheelAnchorRef.current = null;
+    setZoom(1);
+    stageRef.current?.scrollTo({ top: 0, left: 0 });
     const nextPageLines = lines.filter(line => line.pageIndex === nextPageIndex);
     const matched = nextPageLines.find(line => line.id === cropItemId) ?? nextPageLines[0] ?? null;
     setCropItemId(matched?.id ?? null);
@@ -383,12 +687,14 @@ function OriginalReceiptModalBody({
     trapDialogTabKey(event, dialogRef.current);
   }
 
-  function handleStageClick() {
-    if (effectiveMode !== "view") return;
+  function handleStageClick(event: ReactMouseEvent<HTMLDivElement>) {
+    if (effectiveMode !== "view" || justPinchedRef.current) return;
     const now = Date.now();
     if (now - lastTap.current < 280) {
-      setZoom(value => value > 1 ? 1 : 2);
-      stageRef.current?.scrollTo({ top: 0, left: 0 });
+      const targetZoom = zoomRef.current > MIN_LIGHTBOX_ZOOM ? MIN_LIGHTBOX_ZOOM : 2;
+      applyZoom(targetZoom, targetZoom > MIN_LIGHTBOX_ZOOM ? { clientX: event.clientX, clientY: event.clientY } : undefined);
+      lastTap.current = 0;
+      return;
     }
     lastTap.current = now;
   }
@@ -424,13 +730,21 @@ function OriginalReceiptModalBody({
         onClick={() => switchPage(page.pageIndex)}>第 {page.pageIndex + 1} 页</button>)}
     </div>}
 
-    {effectiveMode === "crop" && <div className="qr-lightbox-hint" role="status">
-      {activeLine
-        ? <>正在调整 <strong>#{activeLine.seq} {activeLine.rawName}</strong> · 拖动四角精准框住该项目后点击确认重识</>
-        : "当前页暂无可框选的识别项，请切换至含明细页或返回纯看原图"}
+    {effectiveMode === "crop" && !activeLine && <div className="qr-lightbox-empty-note" role="status">
+      当前页暂无可框选的识别项，请切换至含明细页或返回纯看原图
     </div>}
+    {effectiveMode === "crop" && activeLine && <span className="sr-only" role="status" aria-live="polite">
+      {recheckingItemId === activeLine.id
+        ? `正在重识第 ${activeLine.seq} 项：${activeLine.rawName}`
+        : `已选中第 ${activeLine.seq} 项：${activeLine.rawName}`}
+    </span>}
 
-    <div ref={stageRef} className="qr-lightbox-stage" onClick={handleStageClick}>
+    <div ref={stageRef} className="qr-lightbox-stage" data-view-mode={effectiveMode}
+      onClick={handleStageClick}
+      onPointerDown={handleStagePointerDown}
+      onPointerMove={handleStagePointerMove}
+      onPointerUp={handleStagePointerEnd}
+      onPointerCancel={handleStagePointerEnd}>
       <div className="qr-photo qr-lightbox-photo" data-page={activePage.pageIndex}
         style={{ width: effectiveMode === "view" ? `${zoom * 100}%` : "100%" }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -470,24 +784,28 @@ function OriginalReceiptModalBody({
         <button type="button" className="qr-lb-btn" disabled={isBusy || !activeLine} onClick={resetCurrentBox}>
           <RotateCcw size={12} aria-hidden="true" />重置选框
         </button>
-        <button type="button" className="qr-lb-primary" disabled={isBusy || !activeLine} onClick={() => void confirmRecheck()}>
+        <button type="button" className="qr-lb-primary" disabled={isBusy || !activeLine}
+          aria-label={!activeLine ? "本页无可重识项" : recheckingItemId === activeLine.id
+            ? `正在重识第 ${activeLine.seq} 项 ${activeLine.rawName}`
+            : `确认重识第 ${activeLine.seq} 项 ${activeLine.rawName}`}
+          onClick={() => void confirmRecheck()}>
           {!activeLine ? "本页无可重识项" : recheckingItemId === activeLine.id ? "重识中…" : `确认重识 #${activeLine.seq}`}
         </button>
       </> : <>
         <div className="flex items-center gap-1.5" role="group" aria-label="原图缩放">
-          <button type="button" className="qr-lb-btn" aria-label="缩小" disabled={zoom <= 1}
-            onClick={() => setZoom(v => Math.max(1, +(v - LIGHTBOX_ZOOM_STEP).toFixed(1)))}>
+          <button type="button" className="qr-lb-btn" aria-label="缩小" disabled={zoom <= MIN_LIGHTBOX_ZOOM}
+            onClick={() => applyZoom(Number((zoomRef.current - LIGHTBOX_ZOOM_STEP).toFixed(2)))}>
             <Minus size={13} aria-hidden="true" />
           </button>
           <span className="tabular w-11 text-center text-[11.5px] text-slate-200">{Math.round(zoom * 100)}%</span>
           <button type="button" className="qr-lb-btn" aria-label="放大" disabled={zoom >= MAX_LIGHTBOX_ZOOM}
-            onClick={() => setZoom(v => Math.min(MAX_LIGHTBOX_ZOOM, +(v + LIGHTBOX_ZOOM_STEP).toFixed(1)))}>
+            onClick={() => applyZoom(Number((zoomRef.current + LIGHTBOX_ZOOM_STEP).toFixed(2)))}>
             <Plus size={13} aria-hidden="true" />
           </button>
         </div>
         {canCrop ? <button type="button" className="qr-lb-primary" onClick={toggleMode}>
           <Crop size={13} aria-hidden="true" />框选重识
-        </button> : <span className="text-[11px] text-slate-400">双击图片可快速缩放</span>}
+        </button> : <span className="text-[11px] text-slate-400">双指捏合或双击缩放</span>}
       </>}
     </footer>
   </div>;

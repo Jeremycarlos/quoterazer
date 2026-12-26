@@ -25,8 +25,9 @@ const loader = registerHooks({
     return { format: "module", source: outputText, shortCircuit: true };
   },
 });
-export const { CopyButton, GarageSheet, PmTelemetrySheet, validateVehicleInputs } = await import("../../components/UtilitySheets.tsx");
-export const { OriginalReceiptModal, SpatialReceiptCanvas } = await import("../../components/SpatialReceiptCanvas.tsx");
+export const { CopyButton, CycleGuideSheet, GarageSheet, PmTelemetrySheet, PriceLookupSheet, SharePosterSheet, validateVehicleInputs } = await import("../../components/UtilitySheets.tsx");
+export const { clampLightboxZoom, computePinchZoom, OriginalReceiptModal, SpatialReceiptCanvas } = await import("../../components/SpatialReceiptCanvas.tsx");
+export const { HomeDashboard } = await import("../../components/HomeDashboard.tsx");
 export const { LaserScanTransition } = await import("../../components/LaserScanTransition.tsx");
 export const { computeAuditSummary, DraggableAuditDrawer } = await import("../../components/DraggableAuditDrawer.tsx");
 export const { QuoteRazorApp } = await import("../../components/QuoteRazorApp.tsx");

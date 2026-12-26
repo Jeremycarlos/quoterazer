@@ -121,11 +121,12 @@ export function CopyButton({ value, label = "复制", primary = false, secondary
   </button>;
 }
 
+const TIER_REFERENCE_NOTE = "仅提供常见车系档位参考；想结合里程车龄逐行核对实际报价，直接拍报价单。";
 const cycleTiers = [["mainstream", "普通合资"], ["luxury", "豪华 BBA"], ["ev", "新能源纯电"]] as const;
 const cycleTierByVehicle = { mainstream_ice: "mainstream", luxury_bba: "luxury", new_energy_ev: "ev" } as const;
 
 export function CycleGuideSheet({ vehicleTier = "mainstream_ice", ...sheet }: SheetProps & { vehicleTier?: VehicleTier }) {
-  return <SheetFrame {...sheet} title="进店前速查 · 本次只需做什么">
+  return <SheetFrame {...sheet} title="保养周期参考">
     {sheet.open && <CycleGuideContent initialTier={cycleTierByVehicle[vehicleTier]} />}
   </SheetFrame>;
 }
@@ -133,6 +134,7 @@ export function CycleGuideSheet({ vehicleTier = "mainstream_ice", ...sheet }: Sh
 function CycleGuideContent({ initialTier }: { initialTier: keyof typeof CYCLE_GUIDES }) {
   const [tier, setTier] = useState(initialTier);
   return <>
+    <p className="qr-boundary-note">{TIER_REFERENCE_NOTE}</p>
     <Segments options={cycleTiers} value={tier} onChange={setTier} label="保养周期车型档位" />
     <div className="qr-info">
       {cycleGuideParts(CYCLE_GUIDES[tier]).map((part, index) => {
@@ -150,6 +152,7 @@ function PriceLookupContent() {
   const rows = PRICE_BENCHMARKS.filter(item =>
     `${item.name} ${item.tip} ${item.tag}`.normalize("NFKC").toLowerCase().includes(normalized));
   return <>
+    <p className="qr-boundary-note">{TIER_REFERENCE_NOTE}</p>
     <div className="qr-search-wrap mb-2.5">
       <Search size={14} aria-hidden="true" className="qr-search-icon" />
       <input type="search" className="qr-input !pl-8 !pr-8" aria-label="搜索保养项目"
@@ -177,15 +180,17 @@ function PriceLookupContent() {
 }
 
 export function PriceLookupSheet(sheet: SheetProps) {
-  return <SheetFrame {...sheet} title="单项比价速查（防顾问口头虚报）">
+  return <SheetFrame {...sheet} title="单项参考价查询">
     {sheet.open && <PriceLookupContent />}
   </SheetFrame>;
 }
 
 export interface GarageSheetProps extends SheetProps {
   vehicleContext: VehicleContext;
+  vehicleConfirmed?: boolean;
   pendingAudit?: boolean;
   editingLiveReport?: boolean;
+  viewingSampleReport?: boolean;
   detectedVehicle?: DetectedVehicle;
   onSave: (vehicleContext: VehicleContext, sampleKey?: AuditSampleKey) => void;
 }
@@ -244,7 +249,7 @@ export function validateVehicleInputs(mileageRaw: string, ageRaw: string): {
   return { mileage, age, mileageKm, vehicleAgeYears };
 }
 
-function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, detectedVehicle }: GarageSheetProps) {
+function GarageForm({ vehicleContext, vehicleConfirmed = true, onSave, pendingAudit, editingLiveReport, viewingSampleReport, detectedVehicle }: GarageSheetProps) {
   // Undefined means untouched. Even a deliberately cleared field wins over a late prediction.
   const [editedName, setName] = useState<string>();
   const [editedMileage, setMileage] = useState<string>();
@@ -257,9 +262,10 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
   const mileageErrId = useId();
   const ageErrId = useId();
 
-  const name = editedName ?? detectedVehicle?.vehicleModelHint ?? vehicleContext.vehicleModelHint ?? "";
-  const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (pendingAudit ? "" : vehicleContext.mileageKm));
-  const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (pendingAudit ? "" : vehicleContext.vehicleAgeYears));
+  const blankInitial = pendingAudit || (!vehicleConfirmed && !editingLiveReport && !viewingSampleReport);
+  const name = editedName ?? detectedVehicle?.vehicleModelHint ?? (blankInitial ? "" : vehicleContext.vehicleModelHint ?? "");
+  const mileage = editedMileage ?? String(detectedVehicle?.mileageKm ?? (blankInitial ? "" : vehicleContext.mileageKm));
+  const age = editedAge ?? String(detectedVehicle?.vehicleAgeYears ?? (blankInitial ? "" : vehicleContext.vehicleAgeYears));
   const inferredTier = editedName !== undefined ? inferVehicleTierFromModel(editedName) : null;
   const tier = editedTier ?? inferredTier ?? detectedVehicle?.vehicleTier ?? vehicleContext.vehicleTier;
 
@@ -353,7 +359,7 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
     </button>
     {/* Only expose sample vehicle shortcuts on Home to prevent overwriting a real uploaded bill by mistake. */}
     {!pendingAudit && !editingLiveReport && <>
-      <p className="mt-1 text-[11px] text-[var(--ink-3)]">或一键切换内置体验车况：</p>
+      <p className="mt-1 text-[11px] text-[var(--ink-3)]">或一键套用示例车况：</p>
       {(Object.keys(SAMPLE_META) as AuditSampleKey[]).map(key => {
         const sample = SAMPLE_META[key];
         return <button type="button" key={key} className="ms-close !rounded-[9px] !px-3 !py-2.5 text-left"
@@ -366,9 +372,14 @@ function GarageForm({ vehicleContext, onSave, pendingAudit, editingLiveReport, d
 }
 
 export function GarageSheet(props: GarageSheetProps) {
+  const title = props.pendingAudit ? "确认车辆信息后开始核价"
+    : props.editingLiveReport ? "修改车况并重新审单"
+      : props.viewingSampleReport ? "示例车况 · 保存后用于下次拍单"
+        : props.vehicleConfirmed === false ? "添加我的车况"
+          : "我的车辆信息";
   return <SheetFrame {...props} dismissOnBackdrop={!props.pendingAudit}
     closeLabel={props.pendingAudit ? "返回改图" : "关闭"}
-    title={props.pendingAudit ? "确认车辆信息后开始审单" : props.editingLiveReport ? "修改车况并重新审单" : "切换真实车型样单 / 车况"}>
+    title={title}>
     {props.open && <GarageForm {...props} />}
   </SheetFrame>;
 }
@@ -436,7 +447,7 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
       context.font = `${weight} ${size}px ${font}`;
       context.fillText(text, x, y, width - x - 16);
     };
-    draw("QUOTERAZOR · 4S 防宰战报", 27, "#94A3B8", 10);
+    draw("QUOTERAZOR · 4S 维保核价清单", 27, "#94A3B8", 10);
     draw(vehicle, 53, "#F8FAFC", 16, 700);
     draw([mileage, stage].filter(Boolean).join(" · "), 72, "#94A3B8", 11);
     draw("扣除自购耗材预计净省", 107, "#94A3B8", 11);
@@ -481,20 +492,20 @@ function SharePoster({ result, summary, vehicleContext }: PosterProps) {
         const url = URL.createObjectURL(file);
         const link = document.createElement("a");
         link.href = url;
-        link.download = "QuoteRazor-战报.png";
+        link.download = "QuoteRazor-核价清单.png";
         document.body.append(link);
         link.click();
         link.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       }, "image/png");
-    }}><Download size={15} aria-hidden="true" />保存脱敏战报</button>
-    {exportFailed && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">无法导出战报，请重试。</p>}
-    <CopyButton secondary value={`【4S 店保养防宰实录】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制避坑晒单文案" />
+    }}><Download size={15} aria-hidden="true" />保存核价清单</button>
+    {exportFailed && <p className="mt-2 text-xs text-[var(--cut)]" role="alert">无法导出清单，请重试。</p>}
+    <CopyButton secondary value={`【4S 店维保核价清单】${vehicle}（${mileage || stage}）。店内少付 ${formatMoney(summary.storeSavings)}，扣除自购耗材净省 ${net}。`} label="复制文字摘要" />
   </>;
 }
 
 export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: SheetProps & PosterProps) {
-  return <SheetFrame {...sheet} title="脱敏防宰战报（适配小红书晒单）">
+  return <SheetFrame {...sheet} title="脱敏核价清单">
     {sheet.open && <SharePoster result={result} summary={summary} vehicleContext={vehicleContext} />}
   </SheetFrame>;
 }

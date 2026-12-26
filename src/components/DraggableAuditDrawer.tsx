@@ -484,7 +484,7 @@ function AuditReport({
         <div className="tabular text-[11px] text-[var(--ink-3)]">店内当场少付 {formatMoney(summary.storeSavings)}</div>
       </div>
       <div className="qr-dock-actions">
-        <button type="button" className="icon-pill-btn" aria-label="分享脱敏战报" onClick={() => onOpenShare(summary)}><Share2 size={14} aria-hidden="true" /></button>
+        <button type="button" className="icon-pill-btn" aria-label="分享脱敏核价清单" onClick={() => onOpenShare(summary)}><Share2 size={14} aria-hidden="true" /></button>
         <button type="button" className="dock-cta" onClick={() => onOpenTeleprompter(summary)}><MessageSquare size={14} aria-hidden="true" />现场沟通副驾</button>
       </div>
     </footer>

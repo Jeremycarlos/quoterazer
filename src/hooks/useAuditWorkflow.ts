@@ -69,7 +69,7 @@ function recentQuote({ id, result, vehicle, pages, review }: Quote, summary = co
   const { model, mileageKm, vehicleAgeYears } = reportVehicle(vehicle, meta);
   const mileage = mileageText(mileageKm, vehicleAgeYears);
   return {
-    id, title: `${model} · ${result.isSampleFallback ? "体验样单" : "拍单审计"}`,
+    id, title: `${model} · ${result.isSampleFallback ? "示例样单" : "拍单核价"}`,
     subtitle: `${mileage} · 原单 ${formatMoney(summary.extractedTotal)}`,
     pageCount: pages.length || meta.pageCount || 1, stage: result.stage2.maintenanceStage,
     storeSavings: summary.storeSavings, verdicts: summary.items.map(item => item.verdict),

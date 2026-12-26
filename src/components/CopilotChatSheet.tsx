@@ -7,8 +7,8 @@ import {
 } from "@/lib/audit-review";
 import { CopyButton, SheetFrame, type SheetProps } from "./UtilitySheets";
 
-const tones = [["gentle", "礼貌坚定"], ["firmLegal", "法规硬刚"]] as const;
-const categories = [["all", "全部"], ["warranty", "脱保恐吓"], ["clean", "清洗套路"], ["parts", "配件油液"], ["ev", "新能源"]] as const;
+const tones = [["gentle", "礼貌坚定"], ["firmLegal", "依据条款"]] as const;
+const categories = [["all", "全部"], ["warranty", "质保争议"], ["clean", "附加清洗"], ["parts", "配件油液"], ["ev", "新能源"]] as const;
 
 interface ChatProps {
   summary?: TeleprompterSummary;
@@ -16,7 +16,7 @@ interface ChatProps {
 }
 
 export function CopilotChatSheet({ summary, rebuttalCards, ...sheet }: SheetProps & ChatProps) {
-  return <SheetFrame {...sheet} title={summary ? "现场沟通副驾" : "4S 防宰反击库"}>
+  return <SheetFrame {...sheet} title={summary ? "现场沟通副驾" : "现场沟通话术"}>
     {sheet.open && <Conversation summary={summary} rebuttalCards={rebuttalCards} />}
   </SheetFrame>;
 }
@@ -27,7 +27,7 @@ function Conversation({ summary, rebuttalCards }: ChatProps) {
   const [replies, setReplies] = useState<RebuttalCard[]>([]);
   const thread = useRef<HTMLDivElement>(null);
   const opening = summary ? buildTeleprompterScript(summary, tone)
-    : "进店前先心里有底：点下方顾问最常说的恐吓话术，立刻给你带法规依据的 1 句话反击。";
+    : "进店前提前备好应对思路：点选下方常见沟通场景，获取附带依据的现场回应参考。";
   const cards = summary ? buildDynamicRebuttals(summary, rebuttalCards)
     : STANDALONE_REBUTTALS.filter(card => category === "all" || card.cat === category);
 
@@ -72,13 +72,13 @@ function Conversation({ summary, rebuttalCards }: ChatProps) {
     </div>
 
     <div className="mb-1.5 mt-3 flex items-center justify-between text-[11px] text-[var(--ink-3)]">
-      <h3>顾问常见话术</h3>
+      <h3>常见沟通场景</h3>
       {replies.length > 0 && <button type="button" className="underline" onClick={() => setReplies([])}>清空追问</button>}
     </div>
     <div className="qr-chat-chips">
       {cards.map(card => <button type="button" key={card.advisorClaim}
         onClick={() => setReplies(previous => [...previous, card])}>{card.advisorClaim}</button>)}
     </div>
-    <p className="mt-2 text-[11px] text-[var(--ink-3)]">点选上方顾问常见话术，即刻生成带依据的反击回复</p>
+    <p className="mt-2 text-[11px] text-[var(--ink-3)]">点选上方常见场景，即刻生成带依据的沟通参考</p>
   </>;
 }
