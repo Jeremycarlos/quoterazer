@@ -165,6 +165,23 @@ export async function generateValidated<T>(
       const object = typeof result.object === "string" ? JSON.parse(result.object) : result.object;
       return { value: schema.parse(object), inputTokens, outputTokens, retries };
     } catch (error) {
+      if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+        const err = error as {
+          name?: string; message?: string; statusCode?: number; status?: number;
+          cause?: { name?: string; code?: string; message?: string; cause?: { code?: string; message?: string } };
+        };
+        const deepCause = err?.cause?.cause ?? err?.cause;
+        console.error("[QuoteRazor][LLM] generateValidated error", {
+          model: model.displayModel,
+          retries,
+          aborted: abortSignal.aborted,
+          status: err?.statusCode ?? err?.status,
+          name: err?.name,
+          causeCode: deepCause?.code ?? err?.cause?.code,
+          causeName: err?.cause?.name,
+          causeMessage: (deepCause?.message ?? err?.message)?.slice(0, 120),
+        });
+      }
       if (abortSignal.aborted || deadline - Date.now() < 8_000 || !isRecoverableValidationError(error)) break;
       if (NoObjectGeneratedError.isInstance(error)) {
         inputTokens += error.usage?.inputTokens ?? 0;

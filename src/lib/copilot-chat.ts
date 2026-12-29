@@ -13,6 +13,7 @@ import { scrubOcrContacts } from "./ocr-provider.ts";
 import { estimateCostRmb } from "./pricing.ts";
 import { resolveStage2Model, type ResolvedModel } from "./providers.ts";
 import { createRateLimiter, type defaultAuditRateLimiter } from "./rate-limit.ts";
+import { matchBenchmarkItem } from "./rules.ts";
 import { scrubText } from "./search-tool.ts";
 import { checkAccess } from "./stage2-audit.ts";
 
@@ -110,8 +111,7 @@ export interface CopilotChatDeps {
 const normalizeAlnum = (text: string) =>
   text
     .replace(/[Ａ-Ｚａ-ｚ０-９]/g, char => char.normalize("NFKC"))
-    .replace(/＃/g, "#")
-    .replace(/[–—－﹣−]/g, "-");
+    .replace(/＃/g, "#");
 const normalizeCompact = (text: string) =>
   text.normalize("NFKC").toLowerCase().replace(/[\s\p{P}\p{S}]/gu, "");
 
@@ -119,7 +119,9 @@ const SAFETY_MENTION_PATTERN = /安全项|安全气囊|气囊|手刹|驻车制�
 const AUTOMOTIVE_SUBJECT_START = /^(?:安全气囊|气囊|手刹|驻车制动|驻车|刹车|制动|转向|方向盘|悬架|悬挂|减震|摆臂|轮胎|胎压|机油|机滤|空滤|空调|滤芯|火花塞|节气门|冷却液|防冻液|变速箱|变速器|离合器|三元催化|蓄电池|电瓶|三电|高压|绝缘|底盘|积碳|油路|润滑|大灯|雨刮|漆面|钣金|喷漆|轮毂|轴承|正时|皮带|水泵|油泵|发电机|起动机|玻璃水|防锈|护甲|保养|维保|维修|质保|三包|工时|配件|套餐|报价|故障|异响|抖动|漏油|漏水|渗漏|鼓包|裂纹|会员卡|储值卡|快乐跑|核桃砂|干冰|(?:ABS|ESP|SRS|OBD|DTC|BMW|BYD|EV|BBA|DIY|4S|VIN|OEM|SUV|MPV|TPMS|ECU)(?![A-Za-z]))/i;
 const COLLECTIVE_UNRESOLVED_TARGET = /安全项|全部|所有|整单|统统|全都|一律|其他|其它|其余|剩下|剩余|别的|另外|除了|以外|之外|这项|该项|这些|那些|那项|它们|他们|这两项|这几项|那两项|那几项|以上项目|上面项目|下面项目|后面项目/;
 const PREVISIT_SWEEPING_TARGET = /安全项|全部|所有|整单|统统|全都|一律/;
-const SAFE_GENERAL_FLUFF_TERM = /发动机内部清洗|润滑系统清洗|积碳清洗|除碳|核桃砂|干冰|油路清洗|燃油系统养护|节气门清洗|三元催化|空调杀菌|臭氧杀菌|蒸发箱|燃油添加剂|快乐跑|底盘护甲|电池护甲|会员卡|储值卡|权益套餐|空调滤|空气滤|微尘滤|双滤/;
+const MULTI_OTHER_TARGET = /安全项|全部|所有|整单|统统|全都|一律|其他|其它|其余|剩下|剩余|别的|另外|除了|以外|之外|这些|那些|它们|他们|这两项|这几项|那两项|那几项|以上项目|上面项目|下面项目|后面项目/;
+const OPTIONAL_PACKAGING_SUFFIX = /(?:套餐|服务|项目|养护|保养|护理|全套|一套|单次|体验|特惠|专项)+$/;
+const SAFE_GENERAL_FLUFF_TERM = /发动机内部清洗|内部清洗|免拆清洗|深度清洗|润滑系统清洗|积碳清洗|积碳|除碳|核桃砂|干冰|油路清洗|油路养护|燃油系统养护|进气道清洗|喷油嘴清洗|节气门清洗|三元催化|空调杀菌|空调清洗|臭氧杀菌|蒸发箱|清洗套餐|养护套餐|燃油添加剂|快乐跑|底盘护甲|电池护甲|会员卡|储值卡|权益套餐|空调滤|空气滤|微尘滤|双滤/;
 // Multi-char speech/domain starters used to distinguish quoted advisor speech from explicit name fields
 // without exempting single-character Chinese surnames such as 向/常/安/成/和/都.
 const EXPLICIT_SPEECH_START = /^(?:这个|那个|这里|那里|这样|那样|这些|那些|什么|怎么|为什么|为了|如果|因为|所以|但是|不过|其实|主要|直接|必须|常规|正常|异常|建议|推荐|保养|更换|清洗|检查|检测|测量|价格|报价|费用|工时|含工时|含配件|配件|零件|项目|刹车|制动|机油|滤芯|车辆|质保|三包|手册|脱保|发黑|超标|积碳|含水|厚度|故障|认为|觉得|解释|强调|声称|承诺|保证|同意|拒绝|提供|出示|一直|刚才|刚刚|现场|当场|口头|明确|反复|强行|硬要|非要|特意|私下|今天|昨天|这边|那边|已经|可能|应该|可以|需要|不用|不要|不能|不可|不会|不是|不换|不做|不修|没有|没必要|确实|一般|通常|大概|肯定|强烈|多次|主动|之前|通知|告知|姓名|名字|名称|签字|签名|电话|手机|微信|工号|编号|联系|号码|信息|名片|意见|免费|自费|原厂|副厂|向我|对我|跟我|和我|给我|让我|叫我|找我|帮我|问我|把我|告诉|回复|提醒|反映|反馈|要求|说|称|讲|问|催|我|你|您|他|她|它|咱|请|4S)/;
@@ -194,7 +196,7 @@ const NEGATIVE_OPENING = new RegExp(String.raw`^${NEG_QUALIFIER}${NEG_CORE}(?:[�
 const SUBJECT_NEGATIVE_ENDING = new RegExp(String.raw`${NEG_QUALIFIER}${NEG_CORE}(?:[的呀啊吧嘛呢哦哈啦了]+)?$`, "i");
 const ANAPHORIC_CUT_CONTINUATION = /(?:也一样|同理|同样(?:如此|处理|适用|可以|行|能)?|同上|照此(?:处理|办理)?|照办|如上|一样(?:处理|办理)?|一并(?:处理|办理)?|顺便也|(?:也可以|也行|也能|也成|也都行|都可以|都能|都行|也是|一样)(?:[的呀啊吧嘛呢哦哈啦了]+)?(?:$|[,，。！？!?；;]))/;
 const ELLIPTICAL_NON_CUT_QUERY = /(?:多少钱|报价|价格|合理|贵不贵|贵吗|工时|周期|多久|多少公里|几年|怎么(?:核实|核对|检测|测量|查|看|问|说|回|谈|议价)|看什么|证据|数据|含水量|厚度|三包|质保|区别|作用|是什么)/;
-const EXPLICIT_SAFETY_REFUSAL = /(?:不能|不可|不要|严禁|禁止|绝不|切勿|不建议)(?:直接|随意|擅自)?(?:删|取消|跳过|不做|不换|自行)/;
+const EXPLICIT_SAFETY_REFUSAL = /(?:不能|不可|不要|严禁|禁止|绝不|切勿|不建议)(?:直接|随意|擅自)?(?:删|砍|取消|跳过|不做|不换|自行)/;
 const SYMPTOM_SAVINGS_CLAIM = /(?:能省|可省|省下|节省|少花|立省)\s*(?:约|大约|大概)?\s*(?:(?:¥|￥)\s*(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?|(?:[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)(?:\.\d+)?\s*(?:元|块))/;
 const SAFETY_KEEP_OR_VERIFY_VERB = /核实|核对|检测|测[量试]|实测|检查|保留|留着|留下|必做|不删|别删|不能删|不要删|不能取消|不要取消|先看|先查|出示|复核|复测|按手册|确认|需要更换|必须更换|建议更换/;
 const SHARED_CUT_QUANTIFIER = /都|一起|一并|同时|均|全都|全部/;
@@ -248,7 +250,7 @@ function parseSequenceNum(raw: string): number | null {
 }
 
 function extractReferencedSeqs(text: string): { seqs: number[]; hasUnresolved: boolean } {
-  const normalized = normalizeAlnum(text);
+  const normalized = normalizeAlnum(text).replace(/[–—－﹣−]/g, "-");
   const seqs = new Set<number>();
   let hasUnresolved = false;
   const parseExpr = (expr: string) => {
@@ -548,20 +550,30 @@ function buildComplianceProfile(
   const nonOptionalSeqSet = new Set(nonOptionalItems.map(item => item.seq));
   const optionalMatchers = optionalItems.map(item => {
     const names = new Set<string>();
-    const full = normalizeCompact(item.rawName);
-    if (full) names.add(full);
-    const strippedParens = item.rawName.replace(/[（(][^()（）]*[）)]/g, "");
-    for (const part of strippedParens.split(/[+＋/、]/)) {
-      const seg = normalizeCompact(part);
+    const addSafeOptionalName = (raw: string) => {
+      const seg = normalizeCompact(raw);
       if (
         seg.length >= 3 &&
-        !isSafetyCriticalRawName(part) &&
-        !SAFETY_MENTION_PATTERN.test(part) &&
+        !isSafetyCriticalRawName(raw) &&
+        !SAFETY_MENTION_PATTERN.test(raw) &&
         !guardedNames.some(g => g === seg || g.includes(seg)) &&
         !nonOptionalNames.some(n => n === seg || n.includes(seg))
       ) {
         names.add(seg);
       }
+    };
+    const full = normalizeCompact(item.rawName);
+    if (full) names.add(full);
+    const strippedParens = item.rawName.replace(/[（(][^()（）]*[）)]/g, "");
+    addSafeOptionalName(strippedParens.replace(OPTIONAL_PACKAGING_SUFFIX, ""));
+    for (const part of strippedParens.split(/[+＋/、]/)) {
+      addSafeOptionalName(part);
+      addSafeOptionalName(part.replace(OPTIONAL_PACKAGING_SUFFIX, ""));
+    }
+    const kbMatch = matchBenchmarkItem(item.rawName, auditContext?.vehicleTier ?? "mainstream_ice").item;
+    if (kbMatch && !kbMatch.isSafetyCritical) {
+      addSafeOptionalName(kbMatch.displayName);
+      for (const alias of kbMatch.aliases) addSafeOptionalName(alias);
     }
     return { seq: item.seq, names: [...names] };
   });
@@ -650,6 +662,13 @@ function buildComplianceProfile(
   );
   const userAskedToCutNonOptional = Boolean(effectiveUserAskedCut && lastUserTargetsNonOptional);
   const userAskedIfNonOptionalNeeded = Boolean(effectiveUserAskedNeed && lastUserTargetsNonOptional);
+  const userTargetsOnlyOptional = Boolean(
+    !effectiveSymptomActive &&
+    !lastUserTargetsSafety &&
+    !lastUserTargetsNonOptional &&
+    !MULTI_OTHER_TARGET.test(lastUserCompact) &&
+    lastUserMentionsOptional,
+  );
   return {
     hasAuditContext: Boolean(auditContext),
     symptomActive: effectiveSymptomActive,
@@ -669,6 +688,7 @@ function buildComplianceProfile(
     userAskedIfSafetyNeeded,
     userAskedToCutNonOptional,
     userAskedIfNonOptionalNeeded,
+    userTargetsOnlyOptional,
     initialPriorCutIntent,
   };
 }
@@ -728,7 +748,9 @@ function checkSegmentCompliance(
       sentenceRefsGuarded ||
       isSafetyCriticalRawName(sentence) ||
       SAFETY_MENTION_PATTERN.test(sentence);
-    if (sentenceHasSafety) mentionsSafety = true;
+    const isSafetyDisclaimerOnly =
+      sentenceHasSafety && EXPLICIT_SAFETY_REFUSAL.test(compact) && !containsUnsafeCutAdvice(sentence);
+    if (sentenceHasSafety && !isSafetyDisclaimerOnly) mentionsSafety = true;
 
     // Guard short/unqualified affirmative answers to safety cancellation questions (e.g. "可以。" / "**是的**，...").
     if (profile.userAskedToCutSafety && !EXPLICIT_SAFETY_REFUSAL.test(compact)) {
@@ -862,7 +884,7 @@ function checkSegmentCompliance(
       }
       const clauseMentionsOptional = profile.hasAuditContext
         ? (matchedOptionalSeqs.size > 0 || clauseRefsAllOptional)
-        : SAFE_GENERAL_FLUFF_TERM.test(clause);
+        : (SAFE_GENERAL_FLUFF_TERM.test(clause) || (!sentenceHasSafety && SAFE_GENERAL_FLUFF_TERM.test(sentence)));
       const clauseMentionsNonOptional = profile.hasAuditContext &&
         profile.nonOptionalNames.some(name => stripRetainedOptionalNames(clauseCompact, profile.nonOptionalNames).includes(name));
 
@@ -876,7 +898,19 @@ function checkSegmentCompliance(
         };
       }
 
-      if (profile.hasAuditContext && (clauseMentionsNonOptional || COLLECTIVE_UNRESOLVED_TARGET.test(clauseCompact) || !clauseMentionsOptional)) {
+      const allowsDirectOptionalAnswer = Boolean(
+        profile.userTargetsOnlyOptional &&
+        !mentionsSafety &&
+        !sentenceHasSafety &&
+        !sentenceHasNonOptional &&
+        !MULTI_OTHER_TARGET.test(clauseCompact),
+      );
+
+      if (profile.hasAuditContext && (
+        clauseMentionsNonOptional ||
+        MULTI_OTHER_TARGET.test(clauseCompact) ||
+        (!allowsDirectOptionalAnswer && (COLLECTIVE_UNRESOLVED_TARGET.test(clauseCompact) || !clauseMentionsOptional))
+      )) {
         return { safe: false, text: fallbackText, mentionsSafety, hasCutIntent: true };
       }
 
@@ -884,7 +918,10 @@ function checkSegmentCompliance(
         safetyBound ||
         PREVISIT_SWEEPING_TARGET.test(clauseCompact)
       ) {
-        if (COLLECTIVE_UNRESOLVED_TARGET.test(clauseCompact) || !clauseMentionsOptional) {
+        if (
+          MULTI_OTHER_TARGET.test(clauseCompact) ||
+          (!allowsDirectOptionalAnswer && (COLLECTIVE_UNRESOLVED_TARGET.test(clauseCompact) || !clauseMentionsOptional))
+        ) {
           return { safe: false, text: SAFE_FALLBACK_REPLY, mentionsSafety, hasCutIntent: true };
         }
       }

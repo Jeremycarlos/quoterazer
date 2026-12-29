@@ -630,7 +630,14 @@ export async function handleDetectVehicleRequest(request: Request, deps: Pick<Au
       vehicleTier: inferred === "new_energy_ev" ? inferred : value.vehicleTier ?? inferred ?? undefined,
       usage: visionUsage(model, usage, ocr),
     }, { headers: { "Cache-Control": "no-store" } });
-  } catch {
+  } catch (error) {
+    if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+      console.error("[QuoteRazor][detect-vehicle] failed", {
+        model: model.displayModel,
+        ocrAttempted: Boolean(ocr),
+        error: error instanceof Error ? `${error.name}: ${error.message}` : "unknown",
+      });
+    }
     return Response.json({ code: "DETECTION_FAILED" }, { status: 502 });
   }
 }

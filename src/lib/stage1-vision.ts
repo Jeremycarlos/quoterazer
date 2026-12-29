@@ -222,7 +222,15 @@ export async function tryOcr(
         images, signal: ocrSignal, timeoutMs,
         onPageCost(cost) { calls++; estimatedCostRmb += cost; },
       }));
-  } catch {
+  } catch (error) {
+    if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+      const err = error as Error | undefined;
+      console.error("[QuoteRazor][tryOcr] failed", {
+        latencyMs: Date.now() - start,
+        aborted: Boolean(signal?.aborted),
+        error: err instanceof Error ? `${err.name}: ${err.message}` : "unknown",
+      });
+    }
     signal?.throwIfAborted();
     // The hard deadline can win before allSettled returns, even if a page was already billed.
     return calls ? { pages: [], complete: false, latencyMs: Date.now() - start, calls, estimatedCostRmb } : undefined;

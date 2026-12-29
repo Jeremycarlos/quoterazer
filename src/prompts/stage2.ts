@@ -118,7 +118,7 @@ const vehicleTerms = [
 ].join("|");
 const vehicleDescription = new RegExp(`^(?:${vehicleTerms})`);
 // A service verb can start a harmless note or end the preceding owner's name.
-const serviceVerbs = /自述|主诉|诉称|投诉|提及|提供|自供|来料|采购|供应|自费|自行|自带|自备|自购|自主|自由|有权|依法|个人|利益|合法|更换|换|做|检查|保养|维修|清洗|加注|升级|到店|进店|要求|反馈|反映|表示|确认|授权|拒绝|同意|询问|怀疑|提到|发现|说|称|讲|需要|需|想要|想|希望|暂不|不换|不做|取消|保留|核实|索证|委托|签字|结算|付款|买单|开票|选择|指定|使用/;
+const serviceVerbs = /自述|主诉|诉称|投诉|提及|提供|自供|来料|采购|供应|自费|自行|自带|自备|自购|自主|自由|有权|依法|个人|利益|权益|合法|这边|一方|立场|角度|视角|方面|身边|身后|阵营|更换|换|做|检查|保养|维修|清洗|加注|升级|到店|进店|要求|反馈|反映|表示|确认|授权|拒绝|同意|询问|怀疑|提到|发现|说|称|讲|需要|需|想要|想|希望|暂不|不换|不做|取消|保留|核实|索证|委托|签字|结算|付款|买单|开票|选择|指定|使用/;
 const ownerAction = new RegExp(`^(?:${serviceVerbs.source})`);
 const ownerBeforeBoundary = new RegExp(
   String.raw`^\p{Script=Han}(?:·?\p{Script=Han}){1,3}?(?=\s|\p{P}|[:=-]|$|先生|女士|小姐|师傅|经理|老板|的车辆?|的爱车|之车|${serviceVerbs.source}|${vehicleTerms})`,

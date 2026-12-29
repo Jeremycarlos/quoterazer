@@ -229,10 +229,17 @@ function Conversation({
   useEffect(() => {
     const log = thread.current;
     if (!log || !entries.length) return;
-    log.scrollTo({
-      top: log.scrollHeight,
-      behavior: streaming || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth",
-    });
+    const scrollToBottom = () => {
+      log.scrollTo({
+        top: log.scrollHeight,
+        behavior: streaming || window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches ? "auto" : "smooth",
+      });
+    };
+    scrollToBottom();
+    const raf = typeof requestAnimationFrame === "function" ? requestAnimationFrame(scrollToBottom) : 0;
+    return () => {
+      if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    };
   }, [entries, streaming]);
 
   function stopStreaming() {
@@ -431,13 +438,26 @@ function Conversation({
     }
   }
 
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "28px";
+    if (draft) {
+      const next = Math.min(84, Math.max(28, el.scrollHeight));
+      el.style.height = `${next}px`;
+      el.style.overflowY = el.scrollHeight > 84 ? "auto" : "hidden";
+    } else {
+      el.style.overflowY = "hidden";
+    }
+  }, [draft]);
+
   const placeholder = reachedTurnLimit
-    ? `已达 ${MAX_CHAT_TURNS} 轮上限，请点击「清空追问」继续`
+    ? `已达 ${MAX_CHAT_TURNS} 轮上限，请先清空追问`
     : focusedItem
-      ? `针对「#${focusedItem.seq} ${focusedItem.rawName.slice(0, 12)}」提问…`
+      ? `追问 #${focusedItem.seq} ${focusedItem.rawName.slice(0, 8)}…`
       : summary
-        ? "输入顾问原话或想追问的项目，如：顾问说不换会脱保怎么回？"
-        : "输入 4S 维保疑问或顾问原话，获取带依据的现场回应…";
+        ? "输入顾问原话或追问项目…"
+        : "输入顾问原话或维保疑问…";
 
   return <div className="qr-chat-shell">
     {effectiveSummary ? <div className="mb-2 space-y-1.5 shrink-0">
@@ -471,10 +491,10 @@ function Conversation({
     </div>}
 
     <div className="qr-chat-thread" role="log" aria-label="沟通记录" aria-live="polite">
-      <div key={opening} className="qr-chat-bubble qr-chat-opening">
+      {(summary || entries.length === 0) && <div key={opening} className="qr-chat-bubble qr-chat-opening">
         <p tabIndex={summary ? 0 : undefined}>{opening}</p>
         {summary && <CopyButton value={opening} />}
-      </div>
+      </div>}
       {entries.length > 0 && <div className="qr-chat-replies" ref={thread} tabIndex={0}>
         {entries.map(entry => entry.role === "user"
           ? <div key={entry.id} className="qr-chat-bubble qr-chat-claim">{entry.text}</div>
@@ -491,7 +511,7 @@ function Conversation({
     </div>
 
     <div className="qr-chat-dock shrink-0">
-      <div className="mb-1.5 mt-2 flex items-center justify-between text-[11px] text-[var(--ink-3)]">
+      <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ink-3)]">
         <h3>{focusedPrompts.length ? "针对该项目快速追问" : "常见沟通场景"}</h3>
         <div className="flex items-center gap-2.5">
           {aiTurnsUsed > 0 && <span className="tabular">{aiTurnsUsed}/{MAX_CHAT_TURNS} 轮</span>}

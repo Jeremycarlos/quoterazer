@@ -196,14 +196,41 @@ export async function recognizePagesWithOcr({
     const response = await fetchImpl("https://" + host + "/", {
       method: "POST", headers, body, signal: abortSignal, redirect: "error", cache: "no-store",
     });
-    if (!response.ok) throw new Error("OCR request failed");
+    if (!response.ok) {
+      let code = "HTTP_" + response.status;
+      try {
+        const errJson = await response.json() as { Code?: unknown; code?: unknown };
+        if (typeof errJson?.Code === "string") code = errJson.Code;
+        else if (typeof errJson?.code === "string") code = errJson.code;
+      } catch { /* ignore unparseable error body */ }
+      if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+        console.error("[QuoteRazor][OCR] upstream error", { host, action, status: response.status, code, latencyMs: Date.now() - start });
+      }
+      throw new Error("OCR request failed: " + code);
+    }
     const page = parseAliyunOcrResponse(await response.json(), pageIndex ?? index);
     onPageCost?.(ALIYUN_OCR_COST_PER_PAGE_RMB);
     return page;
   }));
   signal?.throwIfAborted();
   const pages = results.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
-  if (!pages.length) throw new Error("OCR request failed");
+  if (!pages.length) {
+    if (process.env.VERCEL || process.env.NODE_ENV === "production") {
+      const firstErr = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason;
+      const errObj = firstErr instanceof Error ? firstErr as Error & { cause?: { code?: string; name?: string; message?: string } } : undefined;
+      const cause = errObj?.cause;
+      console.error("[QuoteRazor][OCR] all pages failed", {
+        host,
+        action,
+        latencyMs: Date.now() - start,
+        error: errObj ? `${errObj.name}: ${errObj.message}` : "unknown",
+        causeCode: cause?.code,
+        causeName: cause?.name,
+        causeMessage: cause?.message?.slice(0, 120),
+      });
+    }
+    throw new Error("OCR request failed");
+  }
   return {
     pages, complete: pages.length === images.length, latencyMs: Date.now() - start,
     calls: pages.length, estimatedCostRmb: pages.length * ALIYUN_OCR_COST_PER_PAGE_RMB,

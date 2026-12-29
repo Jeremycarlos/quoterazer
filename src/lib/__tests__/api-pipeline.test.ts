@@ -2706,4 +2706,44 @@ test("chat endpoint strips fabricated citations before streaming, preserves quot
   const multilineLaw = sanitizeChatLawCitations("根据《虚构维\n修规定》第88条，建议核对《保养手册》。");
   assert.doesNotMatch(multilineLaw, /虚构|第88条/);
   assert.match(multilineLaw, /《保养手册》/);
+
+  // Pre-visit general cleaning question ("认为我必须做内部清洗") allows refusing 内部清洗 even when safety contrast is mentioned
+  const cleanRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "认为我必须做内部清洗" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText([
+      "安全项（刹车、轮胎）不要砍——先核实实测数据。",
+      "内部清洗不在保养手册内，这次我先不做。",
+    ]),
+  });
+  const cleanFrames = [];
+  for await (const evt of readCopilotChatStream(cleanRes, new AbortController().signal)) cleanFrames.push(evt);
+  assert.equal((cleanFrames.at(-1) as { text: string; replaced: boolean }).replaced, false);
+  assert.match((cleanFrames.at(-1) as { text: string }).text, /不要砍——先核实实测数据.*内部清洗不在保养手册内/);
+
+  // Focused optional quote item ("#2 发动机内部深度清洗套餐") allows concise headline and suffix-trimmed name without false fallback
+  const corollaFocusedQuote = {
+    extractedTotal: 1000,
+    storePay: 480,
+    storeSavings: 520,
+    focusedItemId: "c2",
+    items: [
+      { itemId: "c1", seq: 1, rawName: "原厂 0W-20 全合成机油+机滤（含工时）", price: 480, verdict: "standard_keep" as const, checked: false, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 420, fairPriceMax: 520 },
+      { itemId: "c2", seq: 2, rawName: "发动机内部深度清洗套餐", price: 520, verdict: "suggest_cut" as const, checked: true, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0 },
+    ],
+  };
+  const focusedOptRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "「#2 发动机内部深度清洗套餐」结合车况有必要做吗？" }],
+    auditContext: corollaFocusedQuote,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["**结论：没必要做。**", "这个发动机内部深度清洗我不做，只按手册做机油机滤。"]),
+  });
+  const focusedOptFrames = [];
+  for await (const evt of readCopilotChatStream(focusedOptRes, new AbortController().signal)) focusedOptFrames.push(evt);
+  assert.equal((focusedOptFrames.at(-1) as { text: string; replaced: boolean }).replaced, false);
+  assert.match((focusedOptFrames.at(-1) as { text: string }).text, /没必要做.*这个发动机内部深度清洗我不做/);
 });

@@ -2733,6 +2733,11 @@ test("Round 16 regressions: 本人 owner redaction, intervening-component unsafe
   assert.equal(redacted.scrubbed, "[已脱敏]要求检查");
   assert.equal(scrubPiiText("车主本人要求检查", { allowPartNumber: false }).scrubbed, "车主本人要求检查");
   assert.equal(scrubPiiText("不得以限制车主自主选择维保企业为由拒绝承担三包责任", { allowPartNumber: false }).piiFound, false);
+  assert.equal(scrubPiiText("你只要知道：我只站车主这边。", { allowPartNumber: false }).scrubbed, "你只要知道：我只站车主这边。");
+  const ownerSide = scrubPiiText("车主张三这边要求核实", { allowPartNumber: false });
+  assert.equal(ownerSide.piiFound, true);
+  assert.doesNotMatch(ownerSide.scrubbed, /张三/);
+  assert.match(ownerSide.scrubbed, /要求核实/);
 
   // 2. Guarded safety rationale rejects "请先核实厚度，无需对刹车片进行更换。"
   const guarded = applySafetyGuardrail({

@@ -1183,21 +1183,36 @@ const prototypeStyles = `
   display: block;
 }
 
-.qr-stage .ms-body:has(.qr-chat-shell) {
-  display: flex; flex-direction: column; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 12px;
+.qr-stage .modal-sheet:has(.qr-chat-shell) {
+  height: 86%; max-height: 88%;
 }
-.qr-stage .qr-chat-shell { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 100%; }
+.qr-stage .ms-body:has(.qr-chat-shell) {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+  overflow: hidden; padding-bottom: 10px;
+}
+.qr-stage .qr-chat-shell {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden;
+}
 .qr-stage .qr-chat-thread, .qr-stage .qr-chat-replies {
   display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
 }
-.qr-stage .qr-chat-thread { flex: 1 1 auto; min-height: 88px; }
-.qr-stage .qr-chat-opening { display: flex; gap: 8px; flex-shrink: 0; max-height: 104px; }
-.qr-stage .qr-chat-opening p, .qr-stage .qr-chat-replies, .qr-stage .qr-chat-chips {
+.qr-stage .qr-chat-thread {
+  flex: 1 1 0; min-height: 0; overflow: hidden;
+}
+.qr-stage .qr-chat-opening { display: flex; gap: 8px; flex-shrink: 0; max-height: 86px; }
+.qr-stage .qr-chat-opening p, .qr-stage .qr-chat-replies {
   overflow-y: auto; overscroll-behavior: contain;
 }
-.qr-stage .qr-chat-replies { width: 100%; flex: 1 1 auto; min-height: 48px; max-height: min(38dvh, 300px); }
+.qr-stage .qr-chat-replies {
+  width: 100%; flex: 1 1 0; min-height: 0; max-height: none;
+  padding: 2px 2px 16px 0; outline: none;
+}
+.qr-stage .qr-chat-replies:focus-visible {
+  outline: 1.5px solid var(--brand); outline-offset: -2px; border-radius: 10px;
+}
 .qr-stage .qr-chat-dock {
-  position: sticky; bottom: 0; background: var(--sheet-bg); padding-top: 2px;
+  flex-shrink: 0; background: var(--sheet-bg);
+  border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px;
 }
 .qr-stage .qr-chat-bubble {
   max-width: 95%; padding: 9px 11px; border-radius: 12px 12px 12px 3px;
@@ -1219,11 +1234,18 @@ const prototypeStyles = `
   padding: 7px 10px; border-radius: 10px;
   background: var(--bg-surface); border: 1px solid var(--brand-glow);
 }
-.qr-stage .qr-chat-chips { display: flex; flex-wrap: wrap; gap: 5px; max-height: 68px; }
-.qr-stage .qr-chat-focus-chips { max-height: 62px; }
+.qr-stage .qr-chat-chips {
+  display: flex; flex-wrap: nowrap; gap: 6px;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  scrollbar-width: none; padding-bottom: 2px;
+}
+.qr-stage .qr-chat-chips::-webkit-scrollbar { display: none; }
+.qr-stage .qr-chat-focus-chips { margin-bottom: 5px; }
 .qr-stage .qr-chat-chips button {
+  flex-shrink: 0; white-space: nowrap; max-width: 240px;
+  overflow: hidden; text-overflow: ellipsis;
   background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 14px;
-  padding: 5px 9px; text-align: left; font-size: 11.5px; color: var(--ink-2); overflow-wrap: anywhere; cursor: pointer;
+  padding: 5px 10px; text-align: left; font-size: 11.5px; color: var(--ink-2); cursor: pointer;
 }
 .qr-stage .qr-chat-focus-chips button {
   border-color: var(--brand-glow); background: var(--brand-soft); color: var(--ink-1);
@@ -1233,17 +1255,18 @@ const prototypeStyles = `
   margin-top: 8px; display: flex; align-items: center; gap: 6px;
 }
 .qr-stage .qr-chat-composer {
-  margin-top: 8px; display: flex; align-items: flex-end; gap: 7px;
-  padding: 6px 6px 6px 10px; border-radius: 12px;
+  margin-top: 6px; display: flex; align-items: center; gap: 8px;
+  padding: 5px 6px 5px 12px; border-radius: 12px;
   background: var(--bg-app); border: 1px solid var(--border-strong);
 }
 .qr-stage .qr-chat-composer:focus-within { border-color: var(--brand); }
 .qr-stage .qr-chat-input {
-  flex: 1; min-width: 0; min-height: 24px; max-height: 84px; resize: none;
+  flex: 1; min-width: 0; height: 28px; min-height: 28px; max-height: 84px;
+  padding: 3px 0; resize: none; overflow-y: hidden;
   border: none; background: transparent; color: var(--ink-1);
-  font-size: 13px; line-height: 1.45; outline: none; font-family: inherit;
+  font-size: 13.5px; line-height: 22px; outline: none; font-family: inherit;
 }
-.qr-stage .qr-chat-input::placeholder { color: var(--ink-4); }
+.qr-stage .qr-chat-input::placeholder { color: var(--ink-4); white-space: nowrap; }
 .qr-stage .qr-chat-send {
   width: 32px; height: 32px; border-radius: 9px; border: none; flex-shrink: 0;
   background: var(--brand); color: #FFFFFF;
