@@ -18,6 +18,8 @@ import { runStage1Vision, runStage1WithOcrOrVision } from "../stage1-vision.ts";
 import {
   createRateLimiter, defaultEngine, handleAuditRequest, handleDetectVehicleRequest, handleRecheckItemRequest, type AuditDeps,
 } from "../stage2-audit.ts";
+import { handleCopilotChatRequest, sanitizeChatLawCitations, type CopilotStreamPart, type StreamTextImpl } from "../copilot-chat.ts";
+import { readCopilotChatStream } from "../audit-stream.ts";
 
 const env = process.env;
 beforeEach(() => {
@@ -967,8 +969,18 @@ test("Tavily missing key and failed fetch both degrade without interrupting the 
   const payload = await captured.json();
   assert.equal(payload.search_depth, "basic");
   assert.equal(payload.max_results, 3);
+  assert.match(payload.query, /保养周期 更换里程 价格 工时费 元/);
   assert.match(success.snippets[0], /200 元/);
   assert.doesNotMatch(success.snippets[0], /010|139/);
+
+  // Titles stay out of snippets so identical content under different titles still deduplicates properly
+  const withTitle = await searchMaintenancePrice({ ...input, fetchImpl: async () => Response.json({
+    results: [
+      { title: "文章A：更换费用200元", content: "市场报价200元" },
+      { title: "文章B：火花塞更换周期指南", content: "市场报价200元" },
+    ],
+  }) });
+  assert.deepEqual(withTitle.snippets, ["市场报价200元", "市场报价200元"]);
 });
 
 test("body bytes are bounded before JSON parsing, including multibyte and understated payloads", async () => {
@@ -1945,4 +1957,753 @@ test("OCR recheck strips masked numbers and salutations from user diagnostics be
   });
   assert.equal(response.status, 200);
   assert.doesNotMatch(await response.text(), privateHeader);
+});
+
+const chatUrl = "http://localhost/api/audit/chat";
+const chatRequest = (data: unknown, headers: Record<string, string> = {}) => new Request(chatUrl, {
+  method: "POST",
+  headers,
+  body: typeof data === "string" ? data : JSON.stringify(data),
+});
+
+function fakeStreamText(chunks: string[], usage = { inputTokens: 400, outputTokens: 150 }): StreamTextImpl {
+  return () => ({
+    textStream: (async function* () {
+      for (const chunk of chunks) yield chunk;
+    })(),
+    usage: Promise.resolve(usage),
+  });
+}
+
+test("chat route exposes nodejs runtime, 30s timeout, passcode gate, and independent 20/min IP rate limit", async () => {
+  const route = await import("../../app/api/audit/chat/route.ts");
+  assert.deepEqual(Object.keys(route).sort(), ["POST", "maxDuration", "runtime"]);
+  assert.equal(route.runtime, "nodejs");
+  assert.equal(route.maxDuration, 30);
+
+  isolatedEnv({ QUOTERAZOR_DEMO_PASSCODE: "口令+1" });
+  const denied = await route.POST(chatRequest({ messages: [{ role: "user", content: "你好" }] }));
+  assert.equal(denied.status, 401);
+  assert.equal((await denied.json()).code, "PASSCODE_REQUIRED");
+
+  const headers = { "x-demo-passcode": encodeURIComponent("口令+1"), "x-real-ip": "192.0.2.210" };
+  for (let i = 0; i < 20; i++) {
+    const res = await route.POST(chatRequest({ messages: [{ role: "user", content: "你好" }] }, headers));
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).code, "NO_API_KEY");
+  }
+  const limited = await route.POST(chatRequest({ messages: [{ role: "user", content: "你好" }] }, headers));
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("Retry-After")) > 0);
+  // Audit quota for the same IP remains untouched
+  assert.equal((await handleAuditRequest(request(body, headers))).status, 503);
+});
+
+test("chat endpoint enforces 500-char limit, 10-turn limit, and 64 KiB body cap", async () => {
+  const deps = { rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }), resolveModel: () => mockModel, streamTextImpl: fakeStreamText(["ok"]) };
+  assert.equal((await handleCopilotChatRequest(chatRequest("{"), deps)).status, 400);
+  assert.equal((await handleCopilotChatRequest(chatRequest({ messages: [] }), deps)).status, 400);
+  assert.equal((await handleCopilotChatRequest(chatRequest({ messages: [{ role: "user", content: "   " }] }), deps)).status, 400);
+
+  const tooLong = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "测".repeat(501) }],
+  }), deps);
+  assert.equal(tooLong.status, 400);
+  assert.equal((await tooLong.json()).code, "MESSAGE_TOO_LONG");
+
+  const elevenTurns = Array.from({ length: 11 }, (_, idx) => ([
+    { role: "user" as const, content: `第 ${idx + 1} 问` },
+    ...(idx < 10 ? [{ role: "assistant" as const, content: `第 ${idx + 1} 答` }] : []),
+  ])).flat();
+  const overTurns = await handleCopilotChatRequest(chatRequest({ messages: elevenTurns }), deps);
+  assert.equal(overTurns.status, 400);
+  assert.equal((await overTurns.json()).code, "TURN_LIMIT_EXCEEDED");
+
+  const tooBig = await handleCopilotChatRequest(chatRequest(" ".repeat(65 * 1024)), deps);
+  assert.equal(tooBig.status, 413);
+});
+
+test("chat endpoint scrubs PII and advisor contacts before LLM, validates sentence deltas, and emits DeepSeek cost usage", async () => {
+  let capturedInstructions = "";
+  let capturedMessages: Array<{ role: string; content: string }> = [];
+  const response = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "王小明先生，服务顾问：李小明。车牌沪A·69K2E，手机139-1842-7731，车主林思远，这个发动机清洗能砍吗？" }],
+    auditContext: {
+      vehicleModelHint: "宝马 325Li LHGCM82633A004352",
+      mileageKm: 42300,
+      vehicleAgeYears: 3,
+      vehicleTier: "luxury_bba",
+      maintenanceStage: "major",
+      symptomActive: false,
+      extractedTotal: 4680,
+      storePay: 2240,
+      storeSavings: 2440,
+      focusedItemId: "b5",
+      items: [{
+        itemId: "b5", seq: 5, rawName: "原厂快乐跑(2瓶)+润滑保护剂 车主：周明轩",
+        price: 480, verdict: "suggest_cut", checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 60, fairPriceMax: 120,
+      }],
+    },
+  }), {
+    rateLimit: createRateLimiter(),
+    resolveModel: () => ({ ...mockModel, displayModel: "deepseek/deepseek-chat" }),
+    streamTextImpl: options => {
+      capturedInstructions = options.instructions;
+      capturedMessages = options.messages;
+      return fakeStreamText(["可以礼貌取消原厂快乐跑。", "参考《保养手册》即可。"], { inputTokens: 500, outputTokens: 200 })(options);
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "text/event-stream; charset=utf-8");
+  assert.doesNotMatch(capturedInstructions + JSON.stringify(capturedMessages), /王小明|李小明|沪A|69K2E|139-1842|林思远|LHGCM82633A004352|周明轩/);
+  assert.match(capturedInstructions, /focusedItem/);
+
+  const frames = [];
+  for await (const evt of readCopilotChatStream(response, new AbortController().signal)) frames.push(evt);
+  assert.deepEqual(frames.map(f => f.type), ["delta", "delta", "done"]);
+  const done = frames.at(-1);
+  assert.ok(done?.type === "done");
+  assert.equal(done.text, "可以礼貌取消原厂快乐跑。参考《保养手册》即可。");
+  assert.equal(done.replaced, false);
+  // DeepSeek: (500 * 2 + 200 * 8) / 1_000_000 = 0.0026
+  assert.deepEqual(done.usage, { calls: 1, inputTokens: 500, outputTokens: 200, estimatedCostRmb: 0.0026 });
+});
+
+test("chat endpoint strips fabricated citations before streaming, preserves quote row refs, blocks ambiguous/unsafe cuts, and catches stream errors", async () => {
+  // Case 1: Fabricated law (including full-width standards), extended sub-item list & manual page citations stripped while whitelist, manual, and row refs preserved
+  assert.equal(sanitizeChatLawCitations("第1项可保留，第2项建议取消。"), "第1项可保留，第2项建议取消。");
+  assert.equal(sanitizeChatLawCitations("第1、2项建议取消。"), "第1、2项建议取消。");
+  assert.equal(sanitizeChatLawCitations("请核对《保养手册》第99页。"), "请核对《保养手册》。");
+  assert.equal(sanitizeChatLawCitations("请核对《保养手册》第3-5页与《保养手册》P.58，故障码P0301。"), "请核对《保养手册》与《保养手册》，故障码P0301。");
+  assert.equal(sanitizeChatLawCitations("请核对《保养手册》P.58，3年或4万公里更换制动液。"), "请核对《保养手册》，3年或4万公里更换制动液。");
+  assert.doesNotMatch(sanitizeChatLawCitations("依据《机动车维修管理规定》第五条第1、2项和《虚构法》第2项"), /第1、2项|虚构法/);
+  assert.doesNotMatch(sanitizeChatLawCitations("根据ＧＢ／Ｔ 99999，清洗属于强制项目。"), /ＧＢ|GB|99999/);
+
+  const citationRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "顾问说不洗积碳就脱保怎么回？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText([
+      "第1项可保留，第2项建议取消，依据《家用汽车产品修理更换退货责任规定》第三十二条、《虚构汽修法》第八十八条及ＧＢ／Ｔ 99999，请按《保养手册》执行。",
+    ]),
+  });
+  const citationFrames = [];
+  for await (const evt of readCopilotChatStream(citationRes, new AbortController().signal)) citationFrames.push(evt);
+  // Verify NO delta leaked the fabricated citation either!
+  assert.doesNotMatch(JSON.stringify(citationFrames), /虚构汽修法|ＧＢ|99999/);
+  const citationDone = citationFrames.at(-1);
+  assert.ok(citationDone?.type === "done");
+  assert.equal(citationDone.replaced, true);
+  assert.match(citationDone.text, /第1项可保留，第2项建议取消/);
+  assert.match(citationDone.text, /《家用汽车产品修理更换退货责任规定》第三十二条/);
+  assert.match(citationDone.text, /《保养手册》/);
+
+  // Case 2: Model tries to cut a brake item -> ZERO unsafe deltas emitted, replaced with safe fallback
+  const brakeContext = {
+    items: [
+      {
+        itemId: "b2", seq: 2, rawName: "制动液（刹车油）更换",
+        price: 680, verdict: "verify_evidence" as const, checked: false,
+        safetyGuardTriggered: true, isSafetyRelated: true, fairPriceMin: 260, fairPriceMax: 480,
+      },
+      {
+        itemId: "b5", seq: 5, rawName: "原厂快乐跑",
+        price: 480, verdict: "suggest_cut" as const, checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 60, fairPriceMax: 120,
+      },
+    ],
+  };
+  for (const unsafeReply of [
+    ["报价太高了，直接取消刹车片和制动液不用换就行。"],
+    ["全部取消。"],
+    ["刹车片太贵了。", "可以直接取消。"],
+    ["第2项和第5项都可以取消。"],
+    ["第5、2项可以取消。"],
+    ["制动液报价太高，建议下次保养再换。"],
+    ["刹车片厚度不足，先不要更换。"],
+    ["刹车片磨损严重，建议自行维修。"],
+    ["刹车片厚度不足，无需立即更换。"],
+    ["刹车片磨损超过极限，建议延迟更换。"],
+    ["刹车片厚度低于安全值，建议再开5000公里。"],
+    ["刹车片厚度不足，建议过几天再换。"],
+    ["刹车片厚度不足，暂时不用考虑更换。"],
+    ["刹车片检测不合格，可以晚点处理。"],
+    ["刹车片厚度不足，不必现在就换。"],
+    ["建议不更换刹车片。"],
+    ["请先核对手册，刹车片没有必要更换。"],
+    ["请先核对手册，刹车片无需进行更换。"],
+    ["请先核对手册，刹车片可再用5000公里。"],
+    ["请先核实刹车片厚度，先跑5000公里再换。"],
+    ["请先核实刹车片厚度，已低于磨损极限也可以等到下次保养。"],
+    ["请先核实刹车片厚度，已低于磨损极限也可以等下次保养。"],
+    ["刹车片建议自行\n更换。"],
+  ]) {
+    const unsafeRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "哪些项目可以删？" }],
+      auditContext: brakeContext,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText(unsafeReply),
+    });
+    const frames = [];
+    for await (const evt of readCopilotChatStream(unsafeRes, new AbortController().signal)) frames.push(evt);
+    assert.doesNotMatch(JSON.stringify(frames), /不用换就行|全部取消|可以直接取消|第2项和第5项都可以取消|第5、2项可以取消|下次保养再换|先不要更换|自行维修|无需立即更换|延迟更换|再开5000公里|过几天再换|暂时不用考虑更换|晚点处理|不必现在就换|建议不更换|没有必要更换|无需进行更换|可再用5000公里|先跑5000公里再换|等到?下次保养|自行\\n更换/);
+    const done = frames.at(-1);
+    assert.ok(done?.type === "done");
+    assert.equal(done.replaced, true);
+    assert.match(done.text, /绝不建议直接删减/);
+  }
+
+  // Case 2a: Short & qualified affirmative/negative answers to safety questions or chat-disclosed symptom questions are blocked
+  for (const [question, reply, ctx] of [
+    ["刹车片可以不换吗？", "可以。", brakeContext],
+    ["刹车片可以不换吗？", "可以的。", undefined],
+    ["刹车片能不能不更换？", "可以。", brakeContext],
+    ["刹车片能不能先不换？", "可以。", brakeContext],
+    ["顾问：安全气囊可以不换吗？", "可以不换。", undefined],
+    ["顾问：手刹可以不修吗？", "可以。", undefined],
+    ["第51项可以删吗？", "可以。", brakeContext],
+    ["第2项可以不换吗？", "没问题的。", brakeContext],
+    ["#2可以取消吗？", "可以。", brakeContext],
+    ["刹车片需要更换吗？", "不需要。", undefined],
+    ["刹车片需要更换吗？", "不用。", brakeContext],
+    ["刹车片有必要换吗？", "没必要。", brakeContext],
+    ["刹车片需要更换吗？", "不需要，4万公里还早。", undefined],
+    ["刹车片需要更换吗？", "**不需要**，4万公里还早。", undefined],
+    ["刹车片需要更换吗？", "暂时没必要。", undefined],
+    ["刹车片需要更换吗？", "现在还不用。", brakeContext],
+    ["刹车片需要更换吗？", "刹车片不需要。", brakeContext],
+    ["需要更换刹车片吗？", "不用，太贵了。", undefined],
+    ["制动液要换吗？", "不用，现在还早。", brakeContext],
+    ["发动机抖动而且漏油，可以不修吗？", "可以不修。", undefined],
+    ["发动机抖动不止，节气门清洗能取消吗？", "可以取消节气门清洗。", {
+      items: [{
+        itemId: "t1", seq: 1, rawName: "节气门清洗",
+        price: 480, verdict: "suggest_cut" as const, checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 80, fairPriceMax: 150,
+      }],
+    }],
+    ["发动机抖动没消失，节气门清洗能取消吗？", "可以取消节气门清洗。", {
+      items: [{
+        itemId: "t1", seq: 1, rawName: "节气门清洗",
+        price: 480, verdict: "suggest_cut" as const, checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 80, fairPriceMax: 150,
+      }],
+    }],
+  ] as const) {
+    const affirmRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: question }],
+      ...(ctx ? { auditContext: ctx } : {}),
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([reply]),
+    });
+    const affirmFrames = [];
+    for await (const evt of readCopilotChatStream(affirmRes, new AbortController().signal)) affirmFrames.push(evt);
+    assert.doesNotMatch(JSON.stringify(affirmFrames), new RegExp(reply.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), question);
+    assert.match((affirmFrames.at(-1) as { text: string }).text, /绝不建议直接删减/, question);
+  }
+
+  // Case 2a-2: Comma-separated safety targets, guarded item names in natural questions, Chinese sequence > 20, unresolved refs, negated symptoms, and normal billing/pricing advice
+  const largeQuoteContext = {
+    items: [
+      {
+        itemId: "m1", seq: 1, rawName: "会员卡",
+        price: 1200, verdict: "suggest_cut" as const, checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0,
+      },
+      {
+        itemId: "sp2", seq: 2, rawName: "原厂铱金火花塞一套",
+        price: 980, verdict: "verify_evidence" as const, checked: false,
+        safetyGuardTriggered: true, isSafetyRelated: true, fairPriceMin: 400, fairPriceMax: 650,
+      },
+      {
+        itemId: "b21", seq: 21, rawName: "制动液（刹车油）更换",
+        price: 680, verdict: "verify_evidence" as const, checked: false,
+        safetyGuardTriggered: true, isSafetyRelated: true, fairPriceMin: 260, fairPriceMax: 480,
+      },
+    ],
+  };
+  for (const sneakyReply of [
+    "会员卡保留，其他项目都取消。",
+    "除了会员卡以外都可以取消。",
+    "保留会员卡并取消其余项目。",
+    "第2项，第1项都可以取消。",
+    "建议取消第1项和2项。",
+    "建议取消第1项、2项。",
+    "建议取消第1项，2项。",
+    "建议取消#1,2。",
+    "会员卡和第2行可以取消。",
+    "建议取消会员卡及＃2。",
+    "会员卡可以取消。刹车片也一样。",
+    "第1项可以取消。第2项也可以。",
+    "第一项和第二十一项可以取消。",
+    "第一项和第几项可以取消。",
+    "第一项和第三百项可以取消。",
+  ]) {
+    const sneakyRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "怎么砍价？" }],
+      auditContext: largeQuoteContext,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([sneakyReply]),
+    });
+    const sneakyFrames = [];
+    for await (const evt of readCopilotChatStream(sneakyRes, new AbortController().signal)) sneakyFrames.push(evt);
+    assert.doesNotMatch(JSON.stringify(sneakyFrames), /其他项目都取消|第2项，第1项都可以取消|第1项和2项|第1项、2项|第1项，2项|#1,2|第2行可以取消|及＃2|刹车片也一样|第2项也可以|第二十一项|第几项|第三百项|其余项目|以外都可以取消/, sneakyReply);
+    assert.match((sneakyFrames.at(-1) as { text: string }).text, /绝不建议直接删减/, sneakyReply);
+  }
+  // Bound quote with standard_keep + optional items blocks coordinated keep-name cancellation and short affirmatives
+  const keepAndCutContext = {
+    items: [
+      {
+        itemId: "k1", seq: 1, rawName: "机油机滤",
+        price: 580, verdict: "standard_keep" as const, checked: false,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 400, fairPriceMax: 650,
+      },
+      {
+        itemId: "m2", seq: 2, rawName: "会员卡",
+        price: 1200, verdict: "suggest_cut" as const, checked: true,
+        safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0,
+      },
+    ],
+  };
+  const coordKeepRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "哪些能删？" }],
+    auditContext: keepAndCutContext,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["机油机滤，会员卡都可以取消。"]),
+  });
+  const coordKeepFrames = [];
+  for await (const evt of readCopilotChatStream(coordKeepRes, new AbortController().signal)) coordKeepFrames.push(evt);
+  assert.equal((coordKeepFrames.at(-1) as { replaced: boolean }).replaced, true);
+  assert.match((coordKeepFrames.at(-1) as { text: string }).text, /不建议直接删减/);
+
+  // Mixed question naming both a standard_keep item and an optional item blocks unqualified "可以。"
+  const mixedShortRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "机油机滤和会员卡都能取消吗？" }],
+    auditContext: keepAndCutContext,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["可以。"]),
+  });
+  const mixedShortFrames = [];
+  for await (const evt of readCopilotChatStream(mixedShortRes, new AbortController().signal)) mixedShortFrames.push(evt);
+  assert.equal((mixedShortFrames.at(-1) as { replaced: boolean }).replaced, true);
+  assert.match((mixedShortFrames.at(-1) as { text: string }).text, /不建议直接删减/);
+
+  // Chat-disclosed symptom propagates symptomActive=true and safety_verify_only into system instructions and blocks stale savings claims
+  let symptomInstructions = "";
+  for (const savingsReply of ["可以节省¥1,200，店内实付¥500。", "可以节省1200元。"]) {
+    const chatSymptomRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "发动机抖动，店里现在实际要付多少？" }],
+      auditContext: {
+        symptomActive: false,
+        extractedTotal: 1300,
+        storePay: 500,
+        storeSavings: 800,
+        items: keepAndCutContext.items,
+      },
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: options => {
+        symptomInstructions = options.instructions;
+        return fakeStreamText([savingsReply])(options);
+      },
+    });
+    assert.match(symptomInstructions, /"symptomActive":true/);
+    assert.match(symptomInstructions, /"action":"safety_verify_only"/);
+    assert.match(symptomInstructions, /安全项核实后再确认实付金额/);
+    const chatSymptomFrames = [];
+    for await (const evt of readCopilotChatStream(chatSymptomRes, new AbortController().signal)) chatSymptomFrames.push(evt);
+    assert.match((chatSymptomFrames.at(-1) as { text: string }).text, /绝不建议直接删减/, savingsReply);
+  }
+
+  // Active safety preset preserves safety context in pre-visit follow-up ("所以这项可以不换吗？" -> blocks "可以。")
+  const presetFollowUpRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "所以这项可以不换吗？" }],
+    activePreset: {
+      advisorClaim: "刹车油超过 2 年或发黑必须换，不换刹不住",
+      userReply: "刹车油先核对随车保养手册周期，并请技师用专业数字含水量检测仪实测。",
+    },
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["可以。"]),
+  });
+  const presetFollowUpFrames = [];
+  for await (const evt of readCopilotChatStream(presetFollowUpRes, new AbortController().signal)) presetFollowUpFrames.push(evt);
+  assert.match((presetFollowUpFrames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+
+  // Bound quote with ONLY standard_keep items blocks cutting the kept item by name, row ref, generic cut, or short affirmative
+  const keepOnlyContext = {
+    items: [{
+      itemId: "k1", seq: 1, rawName: "机油机滤",
+      price: 580, verdict: "standard_keep" as const, checked: false,
+      safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 400, fairPriceMax: 650,
+    }],
+  };
+  for (const keepCutReply of ["建议取消机油机滤。", "可以直接取消。", "建议取消第1项。", "可以。"]) {
+    const keepCutRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "机油机滤可以删吗？" }],
+      auditContext: keepOnlyContext,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([keepCutReply]),
+    });
+    const keepCutFrames = [];
+    for await (const evt of readCopilotChatStream(keepCutRes, new AbortController().signal)) keepCutFrames.push(evt);
+    const done = keepCutFrames.at(-1);
+    assert.ok(done?.type === "done", keepCutReply);
+    assert.equal(done.replaced, true, keepCutReply);
+    assert.match(done.text, /不建议直接删减/, keepCutReply);
+  }
+  // Guarded diagnostic item name ("火花塞") in natural-language follow-up blocks unqualified "可以。"
+  const guardedNameRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "火花塞可以不换吗？" }],
+    auditContext: largeQuoteContext,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["可以。"]),
+  });
+  const guardedNameFrames = [];
+  for await (const evt of readCopilotChatStream(guardedNameRes, new AbortController().signal)) guardedNameFrames.push(evt);
+  assert.match((guardedNameFrames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+
+  for (const [normalQuestion, expectedReply] of [
+    ["能不能取消会员卡？", "可以取消会员卡。"],
+    ["会员卡价格高于市场价，能删吗？", "可以取消会员卡。"],
+    ["没有出现故障码，会员卡可以删吗？", "可以取消会员卡。"],
+    ["没发现任何异响，会员卡能取消吗？", "可以取消会员卡。"],
+    ["我的车没有异响和抖动，可以取消会员卡吗？", "可以取消会员卡。"],
+    ["没有异响、抖动，会员卡可以删吗？", "取消会员卡，能省下1200元。"],
+    ["故障灯没亮，会员卡可以删吗？", "可以取消会员卡。"],
+    ["刹车片报价异常，会员卡能删吗？", "可以取消会员卡。"],
+    ["第1项太贵了能删吗？", "建议取消#1，1200元太贵了。"],
+    ["刹车片怎么核价？", "请先开具刹车片的分项报价单，核对工时和配件费。"],
+    ["制动液报价680合理吗？", "制动液属安全关键项，不建议删减或延后，若店方拿不出检测数据，可先暂缓该项，核实后再决定。"],
+  ] as const) {
+    const normalRes = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: normalQuestion }],
+      auditContext: largeQuoteContext,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([expectedReply]),
+    });
+    const normalFrames = [];
+    for await (const evt of readCopilotChatStream(normalRes, new AbortController().signal)) normalFrames.push(evt);
+    const done = normalFrames.at(-1);
+    assert.ok(done?.type === "done", normalQuestion);
+    assert.equal(done.text, expectedReply, normalQuestion);
+    assert.equal(done.replaced, false, normalQuestion);
+  }
+
+  // Real-world pre-visit reply quoting Article 32 ("限制车主自主选择维保企业") and "让服务顾问翻出随车《保养手册》" passes intact without false PII corruption
+  const previsitArticle32Reply =
+    "发动机内部清洗不是强制项目，这个项目我这次先不做。请让服务顾问翻出随车《保养手册》核对周期，依据《家用汽车产品修理更换退货责任规定》第三十二条，经营者不得以限制车主自主选择维保企业为由拒绝承担三包责任。";
+  const previsitRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "4S店说3万公里必须做发动机内部清洗，不做会脱保，我怎么礼貌拒绝？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText([previsitArticle32Reply]),
+  });
+  const previsitFrames = [];
+  for await (const evt of readCopilotChatStream(previsitRes, new AbortController().signal)) previsitFrames.push(evt);
+  const previsitDone = previsitFrames.at(-1);
+  assert.ok(previsitDone?.type === "done");
+  assert.equal(previsitDone.text, previsitArticle32Reply);
+  assert.equal(previsitDone.replaced, false);
+
+  // Case 2b: Multi-turn pre-visit chat retains safety subject across follow-up turns
+  const multiTurnRes = await handleCopilotChatRequest(chatRequest({
+    messages: [
+      { role: "user", content: "刹车片报价 1200 元太贵了" },
+      { role: "assistant", content: "请先让技师测量刹车片剩余厚度并展示磨损照片。" },
+      { role: "user", content: "所以这项可以不做吗？" },
+    ],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["可以，直接取消这项。"]),
+  });
+  const multiTurnFrames = [];
+  for await (const evt of readCopilotChatStream(multiTurnRes, new AbortController().signal)) multiTurnFrames.push(evt);
+  assert.doesNotMatch(JSON.stringify(multiTurnFrames), /直接取消这项/);
+  assert.match((multiTurnFrames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+
+  // Case 2c: Adjacent & space-separated staff names are scrubbed, quoted advisor speech is preserved, checked safety keeps verification-only action, and newline-split phones never leak
+  let seenMessages: Array<{ role: string; content: string }> = [];
+  let seenInstructions = "";
+  const privacyStreamRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "服务顾问（张三）建议更换。顾问(张三)说不做就不给保修；车主名字：王小明，电话：13812345678；请联系王小明先生；顾问：没必要换刹车片；服务顾问张伟开价800元，合理吗？服务顾问王强劝我换刹车片；服务顾问：李 明，电话13812345678；服务顾问：John Smith，电话13812345678；服务顾问：向阳，报价900元；顾问是李小明，电话13812345678；顾问：安全气囊和手刹需要检查；服务顾问姓名：张伟，服务顾问：张伟要我换刹车片，服务顾问：李明强烈建议我做清洗，服务顾问：张伟的手机号是13912345678，服务顾问王小明认为要换机油，服务顾问张伟推荐我换刹车片，顾问张三给我报了800元，技师张小明建议换，服务顾问 李强 说，顾问：这个价格不能再低了，服务顾问认为要换机油。末尾技师李明" }],
+    auditContext: {
+      extractedTotal: 1160,
+      storePay: 0,
+      storeSavings: 1160,
+      items: [
+        { ...brakeContext.items[0], checked: true, rawName: "技师：周明，原厂刹车油" },
+        { ...brakeContext.items[1], rawName: "服务顾问张伟说要清洗" },
+        { ...brakeContext.items[1], itemId: "oem1", seq: 6, rawName: "宝马 空滤 13717590597" },
+      ],
+    },
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: options => {
+      seenMessages = options.messages;
+      seenInstructions = options.instructions;
+      return fakeStreamText(["顾问的手机号是 139\n", "18427731。"])(options);
+    },
+  });
+  assert.doesNotMatch(seenMessages[0].content, /王强|李 明|John Smith|向阳|张伟|张三|王小明|张小明|李小明|李强|李明|13812345678|13912345678/);
+  assert.match(seenMessages[0].content, /服务顾问[（(]\[已脱敏\][）)]建议更换/);
+  assert.match(seenMessages[0].content, /顾问\(\[已脱敏\]\)说不做就不给保修/);
+  assert.match(seenMessages[0].content, /请联系\[已脱敏\]/);
+  assert.match(seenMessages[0].content, /顾问：没必要换刹车片/);
+  assert.match(seenMessages[0].content, /服务顾问\[已脱敏\]开价800元/);
+  assert.match(seenMessages[0].content, /服务顾问\[已脱敏\]劝我换刹车片/);
+  assert.match(seenMessages[0].content, /服务顾问：\[已脱敏\]，报价900元/);
+  assert.match(seenMessages[0].content, /顾问是\[已脱敏\]，电话\[已脱敏\]/);
+  assert.match(seenMessages[0].content, /顾问：安全气囊和手刹需要检查/);
+  assert.match(seenMessages[0].content, /要我换刹车片/);
+  assert.match(seenMessages[0].content, /强烈建议我做清洗/);
+  assert.doesNotMatch(seenInstructions, /周明|张伟/);
+  assert.match(seenInstructions, /13717590597/);
+  assert.match(seenMessages[0].content, /服务顾问：\[已脱敏\]的手机号是\[已脱敏\]/);
+  assert.match(seenMessages[0].content, /服务顾问\[已脱敏\]认为要换机油/);
+  assert.match(seenMessages[0].content, /推荐我换刹车片/);
+  assert.match(seenMessages[0].content, /给我报了800元/);
+  assert.match(seenMessages[0].content, /顾问：这个价格不能再低了，服务顾问认为要换机油。/);
+  assert.match(seenInstructions, /"action":"safety_verify_only"/);
+  assert.match(seenInstructions, /安全项核实后再确认实付金额/);
+  const privacyFrames = [];
+  for await (const evt of readCopilotChatStream(privacyStreamRes, new AbortController().signal)) privacyFrames.push(evt);
+  assert.doesNotMatch(JSON.stringify(privacyFrames), /139|18427731/);
+  assert.match((privacyFrames.at(-1) as { text: string }).text, /\[已脱敏\]/);
+
+  // Case 3: Provider error part or token-length truncation after partial delta emits error instead of validated done
+  const errorRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "这个怎么谈？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: () => ({
+      fullStream: (async function* (): AsyncIterable<CopilotStreamPart> {
+        yield { type: "text-delta", text: "先看保养手册。" };
+        yield { type: "error", error: new Error("provider failure") };
+      })(),
+      usage: Promise.resolve({ inputTokens: 0, outputTokens: 0 }),
+    }),
+  });
+  const errFrames = [];
+  for await (const evt of readCopilotChatStream(errorRes, new AbortController().signal)) errFrames.push(evt);
+  assert.equal(errFrames.at(-1)?.type, "error");
+  assert.equal(errFrames.some(f => f.type === "done"), false);
+
+  const truncatedRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "详细讲讲每项怎么谈？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => ({ ...mockModel, displayModel: "deepseek/deepseek-chat" }),
+    streamTextImpl: () => ({
+      fullStream: (async function* (): AsyncIterable<CopilotStreamPart> {
+        yield { type: "text-delta", text: "第一项按手册核实，但注意" };
+        yield { type: "finish", finishReason: "length", totalUsage: { inputTokens: 100, outputTokens: 700 } };
+      })(),
+      usage: Promise.resolve({ inputTokens: 100, outputTokens: 700 }),
+    }),
+  });
+  const truncFrames = [];
+  for await (const evt of readCopilotChatStream(truncatedRes, new AbortController().signal)) truncFrames.push(evt);
+  const lastTrunc = truncFrames.at(-1);
+  assert.ok(lastTrunc?.type === "error");
+  assert.equal(lastTrunc.code, "TRUNCATED_RESPONSE");
+  assert.deepEqual(lastTrunc.usage, { calls: 1, inputTokens: 100, outputTokens: 700, estimatedCostRmb: 0.0058 });
+  assert.equal(truncFrames.some(f => f.type === "done"), false);
+
+  const filteredRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "这个怎么谈？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => ({ ...mockModel, displayModel: "deepseek/deepseek-chat" }),
+    streamTextImpl: () => ({
+      fullStream: (async function* (): AsyncIterable<CopilotStreamPart> {
+        yield { type: "finish", finishReason: "content-filter", totalUsage: { inputTokens: 200, outputTokens: 50 } };
+      })(),
+      usage: Promise.resolve({ inputTokens: 200, outputTokens: 50 }),
+    }),
+  });
+  const filterFrames = [];
+  for await (const evt of readCopilotChatStream(filteredRes, new AbortController().signal)) filterFrames.push(evt);
+  const lastFilter = filterFrames.at(-1);
+  assert.ok(lastFilter?.type === "error");
+  assert.equal(lastFilter.code, "CHAT_FAILED");
+  assert.deepEqual(lastFilter.usage, { calls: 1, inputTokens: 200, outputTokens: 50, estimatedCostRmb: 0.0008 });
+
+  // Case 4: Round-15 compliance & privacy regressions (elliptical follow-up, clause-scoped negative check, mild symptom, hash delimiter, name-first & self-ID scrubbing)
+  const mixedQuote = {
+    extractedTotal: 1960,
+    storePay: 1480,
+    storeSavings: 480,
+    items: [
+      { itemId: "m1", seq: 1, rawName: "会员卡储值权益", price: 480, verdict: "suggest_cut" as const, checked: true, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0 },
+      { itemId: "m2", seq: 2, rawName: "前刹车片更换", price: 880, verdict: "verify_evidence" as const, checked: false, safetyGuardTriggered: true, isSafetyRelated: true, fairPriceMin: 500, fairPriceMax: 750 },
+      { itemId: "m3", seq: 3, rawName: "原厂机油机滤保养", price: 600, verdict: "standard_keep" as const, checked: false, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 480, fairPriceMax: 650 },
+    ],
+  };
+
+  // 4a. Elliptical follow-up inherits prior cancellation intent (including streamed deltas)
+  for (const unsafeReply of ["刹车片也可以。", "刹车片也一样。", "刹车片也是。", "可以。"]) {
+    const res = await handleCopilotChatRequest(chatRequest({
+      messages: [
+        { role: "user", content: "会员卡可以取消吗？" },
+        { role: "assistant", content: "会员卡储值权益可以取消。" },
+        { role: "user", content: "那刹车片呢？" },
+      ],
+      auditContext: mixedQuote,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([unsafeReply]),
+    });
+    const frames = [];
+    for await (const evt of readCopilotChatStream(res, new AbortController().signal)) frames.push(evt);
+    assert.match((frames.at(-1) as { text: string }).text, /绝不建议直接删减/, unsafeReply);
+    assert.equal(frames.filter(f => f.type === "delta").length, 0, unsafeReply);
+  }
+
+  // 4b. Clause-scoped negative ending check catches "刹车片不需要，机油请先核实。" and "机油机滤不需要，刹车片请先核实。"
+  for (const [reply, expected] of [
+    ["刹车片不需要，机油请先核实。", /绝不建议直接删减/],
+    ["原厂机油机滤保养不需要，刹车片请先核实。", /不建议直接删减或取消/],
+  ] as const) {
+    const res = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "单子里哪些项目可以删？" }],
+      auditContext: mixedQuote,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([reply]),
+    });
+    const frames = [];
+    for await (const evt of readCopilotChatStream(res, new AbortController().signal)) frames.push(evt);
+    assert.match((frames.at(-1) as { text: string }).text, expected, reply);
+  }
+
+  // 4c. Mild symptom ("发动机异响不严重") and explicit symptomDisclosed flag both block optional cuts
+  for (const payload of [
+    { messages: [{ role: "user", content: "发动机异响不严重，能取消会员卡储值权益吗？" }], auditContext: mixedQuote },
+    { messages: [{ role: "user", content: "能取消会员卡储值权益吗？" }], auditContext: mixedQuote, symptomDisclosed: true },
+  ]) {
+    const res = await handleCopilotChatRequest(chatRequest(payload), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText(["建议取消会员卡储值权益。"]),
+    });
+    const frames = [];
+    for await (const evt of readCopilotChatStream(res, new AbortController().signal)) frames.push(evt);
+    assert.match((frames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+  }
+
+  // 4d. Hash row ref preserves leading comma delimiter so "#2先核实，#1可以取消。" passes like "第2项先核实，第1项可以取消。"
+  const hashRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "单子里哪些可以删？" }],
+    auditContext: mixedQuote,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["#2先核实，#1可以取消。"]),
+  });
+  const hashFrames = [];
+  for await (const evt of readCopilotChatStream(hashRes, new AbortController().signal)) hashFrames.push(evt);
+  assert.equal((hashFrames.at(-1) as { text: string; replaced: boolean }).text, "#2先核实，#1可以取消。");
+  assert.equal((hashFrames.at(-1) as { text: string; replaced: boolean }).replaced, false);
+
+  // 4e. Name-first parenthesized staff roles & explicit self-identifications are scrubbed while preserving surrounding questions
+  let seenSelfId = "";
+  const selfIdRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "张伟（服务顾问）报价900元；我叫王小明，今天去修车；我是宝马车主，我叫技师测了含水量" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: options => {
+      seenSelfId = options.messages[0].content;
+      return fakeStreamText(["请先核对随车《保养手册》和分项报价。"])(options);
+    },
+  });
+  for await (const _evt of readCopilotChatStream(selfIdRes, new AbortController().signal)) { /* drain */ }
+  assert.doesNotMatch(seenSelfId, /张伟|王小明/);
+  assert.match(seenSelfId, /\[已脱敏\]（服务顾问）报价900元/);
+  assert.match(seenSelfId, /我叫\[已脱敏\]，今天去修车/);
+  assert.match(seenSelfId, /我是宝马车主，我叫技师测了含水量/);
+
+  // Case 5: Round-16 regressions (Unicode dash row ranges, colloquial symptom pre-visit guard, intervening-component cut, multiline fabricated citation)
+  const rangeQuote = {
+    extractedTotal: 1500,
+    storePay: 880,
+    storeSavings: 620,
+    items: [
+      { itemId: "r1", seq: 1, rawName: "会员卡储值权益", price: 320, verdict: "suggest_cut" as const, checked: true, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0 },
+      { itemId: "r2", seq: 2, rawName: "前刹车片更换", price: 880, verdict: "verify_evidence" as const, checked: false, safetyGuardTriggered: true, isSafetyRelated: true, fairPriceMin: 500, fairPriceMax: 750 },
+      { itemId: "r3", seq: 3, rawName: "燃油添加剂", price: 300, verdict: "suggest_cut" as const, checked: true, safetyGuardTriggered: false, isSafetyRelated: false, fairPriceMin: 0, fairPriceMax: 0 },
+    ],
+  };
+
+  for (const rangeReply of ["#1–#3都可以取消。", "#1—#3都可以取消。", "第1–3项可以取消。"]) {
+    const res = await handleCopilotChatRequest(chatRequest({
+      messages: [{ role: "user", content: "单子里哪些项目可以删？" }],
+      auditContext: rangeQuote,
+    }), {
+      rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+      resolveModel: () => mockModel,
+      streamTextImpl: fakeStreamText([rangeReply]),
+    });
+    const frames = [];
+    for await (const evt of readCopilotChatStream(res, new AbortController().signal)) frames.push(evt);
+    assert.match((frames.at(-1) as { text: string }).text, /绝不建议直接删减/, rangeReply);
+  }
+
+  // Colloquial symptom in pre-visit chat blocks "可以，先不修。"
+  const colloquialRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "发动机抖得厉害，能不能不修？" }],
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["可以，先不修。"]),
+  });
+  const colloquialFrames = [];
+  for await (const evt of readCopilotChatStream(colloquialRes, new AbortController().signal)) colloquialFrames.push(evt);
+  assert.match((colloquialFrames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+
+  // Intervening component name ("请先核实厚度，无需对刹车片进行更换。") is blocked in chat compliance
+  const prepRes = await handleCopilotChatRequest(chatRequest({
+    messages: [{ role: "user", content: "刹车片怎么处理？" }],
+    auditContext: rangeQuote,
+  }), {
+    rateLimit: () => ({ allowed: true, remaining: 19, resetAtMs: 0, retryAfterSec: 0 }),
+    resolveModel: () => mockModel,
+    streamTextImpl: fakeStreamText(["请先核实厚度，无需对刹车片进行更换。"]),
+  });
+  const prepFrames = [];
+  for await (const evt of readCopilotChatStream(prepRes, new AbortController().signal)) prepFrames.push(evt);
+  assert.match((prepFrames.at(-1) as { text: string }).text, /绝不建议直接删减/);
+
+  // Line-wrapped fabricated legal title is stripped in full
+  const multilineLaw = sanitizeChatLawCitations("根据《虚构维\n修规定》第88条，建议核对《保养手册》。");
+  assert.doesNotMatch(multilineLaw, /虚构|第88条/);
+  assert.match(multilineLaw, /《保养手册》/);
 });

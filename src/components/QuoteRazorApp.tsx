@@ -10,6 +10,7 @@ import { PhoneFrameShell } from "@/components/PhoneFrameShell";
 import {
   CycleGuideSheet, GarageSheet, PmTelemetrySheet, PriceLookupSheet, SharePosterSheet,
 } from "@/components/UtilitySheets";
+import { reportVehicle } from "@/lib/audit-review";
 import { useAuditWorkflow } from "@/hooks/useAuditWorkflow";
 
 export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?: boolean }) {
@@ -86,11 +87,13 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
         theme={theme} onThemeChange={setTheme} onBack={goHome} onToast={showToast}
         onEditVehicle={() => setActiveUtility("garage")}
         onOpenTelemetry={() => workflow.setTelemetryOpen(true)} onOpenShare={openShare}
-        onOpenTeleprompter={() => setActiveUtility("rebuttal")} />
+        onOpenTeleprompter={workflow.openCopilotGeneral}
+        onAskItem={workflow.openCopilotForItem} />
       <SharePosterSheet open={!isMismatchDemo && workflow.shareOpen} onClose={() => workflow.setShareOpen(false)}
         result={activeResult} summary={summary} vehicleContext={workflow.reportVehicle} />
       <PmTelemetrySheet open={workflow.telemetryOpen} onClose={() => workflow.setTelemetryOpen(false)}
-        stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage} recheckUsage={workflow.recheckUsage} />
+        stage2={activeResult.stage2} detectionUsage={workflow.detectionUsage}
+        recheckUsage={workflow.recheckUsage} chatUsage={workflow.chatUsage} />
     </>}
 
     <CaptureSheet open={captureOpen} onClose={workflow.closeCapture} initialPages={pendingPages}
@@ -106,6 +109,16 @@ export function QuoteRazorApp({ passcodeRequired = false }: { passcodeRequired?:
       vehicleContext={workflow.reportVehicle ?? vehicleContext}
       onSave={workflow.saveVehicle} />
     <CopilotChatSheet open={activeUtility === "rebuttal"} onClose={closeUtility}
-      summary={summary ?? undefined} rebuttalCards={activeResult?.stage2.rebuttalCards} />
+      summary={summary ?? undefined} rebuttalCards={activeResult?.stage2.rebuttalCards}
+      auditMeta={activeResult ? {
+        ...reportVehicle(workflow.reportVehicle, activeResult.stage1.detectedMeta),
+        vehicleTier: (workflow.reportVehicle ?? vehicleContext).vehicleTier,
+        maintenanceStage: activeResult.stage2.maintenanceStage,
+      } : undefined}
+      focusedItem={workflow.focusedChatItem}
+      onClearFocusedItem={workflow.clearFocusedChatItem}
+      demoPasscode={demoPasscode}
+      onDemoPasscodeChange={setDemoPasscode}
+      onChatUsage={workflow.recordChatUsage} />
   </PhoneFrameShell>;
 }

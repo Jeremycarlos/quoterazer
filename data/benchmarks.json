@@ -1,5 +1,5 @@
 {
-  "kbVersion": "2026.12-v1",
+  "kbVersion": "2026.12-v2",
   "notes": "人民币。采样日期为项目资料整理日，价格锚点来自 PRD 和原型。未列明的档位、店价和周期为 MVP 估算，须按车型及地区复核。周期取先到者，null 表示无统一周期。动力不适用的档位填全零，不参与比价。",
   "vehicleTiers": {
     "mainstream_ice": {
@@ -157,6 +157,8 @@
         "发动机内部深度清洗套餐",
         "发动机内部深度清洗",
         "发动机润滑系统深度清洁",
+        "发动机润滑系统清洗",
+        "引擎润滑系统清洗",
         "油泥清洗",
         "引擎内部冲洗"
       ],
@@ -676,8 +678,13 @@
         "引擎深度 SPA",
         "缸内除碳",
         "油路除碳",
+        "核桃砂清洗积碳",
+        "核桃砂除碳",
+        "核桃砂清洗",
         "干冰+机舱清洗",
         "干冰清洗",
+        "干冰除碳",
+        "干冰清洗积碳",
         "燃油系统养护",
         "燃烧室清洗",
         "进气道积碳清洗",
@@ -971,6 +978,53 @@
       "evidenceNote": "先确认内置或外置结构、手册周期及是否需更换总成。",
       "sourceAnchor": "PRD 2.1 · 三滤检查窗口，价格估算",
       "sampledDate": "2026-12-13"
+    },
+    {
+      "standardId": "membership_card",
+      "displayName": "会员卡与储值权益套餐",
+      "category": "package",
+      "aliases": [
+        "会员卡",
+        "储值权益套餐",
+        "保养储值卡",
+        "养护会员卡",
+        "VIP会员卡",
+        "储值卡",
+        "权益套餐",
+        "无忧养护卡",
+        "保养年卡"
+      ],
+      "applicablePowertrains": [
+        "ice",
+        "ev"
+      ],
+      "recommendedCycleKm": null,
+      "recommendedCycleYears": null,
+      "isSafetyCritical": false,
+      "defaultVerdict": "suggest_cut",
+      "priceRanges": {
+        "mainstream_ice": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 300,
+          "shopTypicalMax": 2000
+        },
+        "luxury_bba": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 500,
+          "shopTypicalMax": 5000
+        },
+        "new_energy_ev": {
+          "fairMin": 0,
+          "fairMax": 0,
+          "shopTypicalMin": 200,
+          "shopTypicalMax": 2000
+        }
+      },
+      "evidenceNote": "门店预付储值或会员权益属非必选推销项，核清退费与绑定限制前常规可拒。",
+      "sourceAnchor": "4S 高频非手册预付推销项",
+      "sampledDate": "2026-12-28"
     }
   ]
 }

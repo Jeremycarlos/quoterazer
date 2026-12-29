@@ -1,7 +1,7 @@
 import { groupOcrRows, type OcrToken } from "../lib/ocr-provider.ts";
 import type { AuditRequest } from "../types/audit.ts";
 
-export const PROMPT_VERSION = "v1.2";
+export const PROMPT_VERSION = "v1.3";
 
 const quoteRules = (privacyField = "") => `1. 先判断 isValidAutoQuote。汽车保养、常规维修及日常钣金喷漆/保险杠/灯具/车门更换等维保报价单、预估单、维修结算单均可识别（用户手绘的黑色隐私涂抹块不影响有效工单判定，绝不可因局部黑块遮挡而判为无效）。以下三类立即短路返回 {"isValidAutoQuote":false,"rejectionReason":"仅填写三选一标签：无关图片 | 购车预算单 | 重大事故或解体大修单","detectedMeta":{},${privacyField}"lineItems":[]}：① 与汽车维保无关的图片；② 购车预算/贷款金融方案单；③ 重大事故全损定损单，或发动机/变速箱解体大修单。`;
 const metaRules = `有效工单返回 isValidAutoQuote=true，省略 rejectionReason。detectedMeta 按可见信息填写 mileageKm（公里）、vehicleAgeYears（年）、vehicleModelHint、dealerName（仅限印有汽车/4S/中心/修理厂/公司/门店等明确商户名称；严禁把页眉左上角的“某某先生/女士”车主姓名填入 dealerName）、docNo、docDate、pageCount（严格等于实际上传页数）、totalQuotedOnSheet（仅填整张单据末尾明确印出的全单总计/应收金额；若本页为“1/2页”等未印全单总计的局部页，必须省略 totalQuotedOnSheet，严禁用单个大项的小计代填）。缺失字段省略，禁止猜测或用行金额之和代填。`;

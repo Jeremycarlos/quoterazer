@@ -66,7 +66,9 @@ REBUTTALS = {
 }
 WARRANTY, REPAIR, CLEANING = LAW_CODES
 SCHEMA = read("docs/audit.schema.json")
-VERSIONS = {"schemaVersion": SCHEMA["version"], "promptVersion": "v1.0", "kbVersion": BENCHMARKS["kbVersion"]}
+# The T3.2 Golden Dataset is frozen at promptVersion v1.0 / kbVersion 2026.12-v1 so
+# live KB alias/prompt upgrades do not invalidate offline baseline fixtures.
+VERSIONS = {"schemaVersion": SCHEMA["version"], "promptVersion": "v1.0", "kbVersion": "2026.12-v1"}
 
 
 @dataclass(frozen=True)

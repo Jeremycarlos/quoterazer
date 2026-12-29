@@ -1,6 +1,6 @@
 import { z } from "zod/v4";
 import {
-  AuditRequestSchema, type AuditedItem, type AuditRequest, type Stage1Output, type Stage2Output, type VehicleTier,
+  AuditRequestSchema, diagnosticClauses, type AuditedItem, type AuditRequest, type Stage1Output, type Stage2Output, type VehicleTier,
 } from "../types/audit.ts";
 import { sanitizeLawCitationsInText, scrubPiiText } from "./guardrails.ts";
 import { computeSumCheck } from "./pricing.ts";
@@ -228,6 +228,35 @@ export function buildDynamicRebuttals(
     cards[0].legalOrTechBasis += ` · ${total} · 已勾选 ${summary.checked.length} 项`;
   }
   return cards;
+}
+
+const VEHICLE_SYSTEM_TERM = /发动机|引擎|变速箱|变速器|刹车|制动|转向|方向盘|悬架|悬挂|减震|轮胎|胎压|电池|电瓶|三电|高压|绝缘|冷却液|防冻液|水温|油压|气囊|ABS|ESP|SRS|仪表盘|车底|底盘|车轮|轮毂|轴承|怠速|加速|换挡|行驶|车身/i;
+const CHAT_SYMPTOM_NOUN = /(?:异常|故障灯|故障码|故障|异响|抖动|发抖|抖(?:得|的)?(?:厉害|严重|明显)|怠速不稳|转速不稳|失火|缺火|熄火|打不着|启动困难|启动不了|无法启动|不能启动|报警灯|告警灯|报警|告警|亮灯|爆胎|漏油|漏水|漏液|渗漏|鼓包|裂纹|开裂|断裂|冒烟|焦糊味|烧焦味|跑偏|拉偏|刹不住|刹车软|制动软|刹车失灵|制动失灵|转向沉|方向盘抖|动力受限|失速|顿挫|打滑|过热|高温|水温高|机油灯|胎压报警|绝缘故障|高压故障|失效|损坏|超标|问题)/.source;
+const NEGATED_CHAT_SYMPTOM = new RegExp(
+  String.raw`(?:没有|没|并无|并未|无|未|不曾|不存在|未见|未发现|未报|未出现)(?:有|出现|发生|发现|看到|听到|感到|感觉|亮起?|报(?:告)?|提示|显示|产生|存在|检查出|检测到|测出)?过?(?:任何|什么|明显|一点)?(?:${VEHICLE_SYSTEM_TERM.source})?${CHAT_SYMPTOM_NOUN}(?:\s*[、和及与或跟]\s*(?:也没有|也没|也无|或者|以及|任何|什么|明显|一点)?(?:${VEHICLE_SYSTEM_TERM.source})?${CHAT_SYMPTOM_NOUN})*`,
+  "gi",
+);
+const POSTPOSED_NEGATED_SYMPTOM = /(?:故障灯|报警灯|告警灯|机油灯|仪表盘|胎压灯?)\s*(?:都|也|均)?\s*(?:没有?|并?未|从?未|无|不)\s*(?:亮起?|闪烁|报警|告警|提示|报错)(?![止停断消灭])|(?:故障码?|异响|抖动|失火|缺火|熄火|启动困难|报警|告警|漏油|漏水|渗漏|鼓包|裂纹|顿挫|打滑|跑偏|过热|绝缘故障|高压故障)\s*(?:都|也|均)?\s*(?:(?:没有|没|并?未|从?未|无)\s*(?:出现|发生|存在|亮起?)|(?:没有|并无|无)(?=[\s,，。！？!?；;]|$))|(?:含水量|磨损)\s*(?:都|也|均)?\s*(?:没有|没|并?未|不|无)\s*(?:超标|异常|超限|到极限)|(?:发动机|引擎|底盘|刹车|制动|变速箱|轮胎|车身|方向盘|怠速)\s*(?:都|也)?\s*(?:并?不|没有?)\s*(?:抖动?|发抖|抖得厉害|异响|漏油|漏水|渗漏|跑偏|顿挫|打滑|过热|异常|报警|失火|熄火|不稳)/g;
+const PRICING_ANOMALY_PHRASE = /(?:报价|价格|费用|收费|金额|单价|总价|工时费?|配件费?|材料费?|账单|预估单|结算单)\s*(?:明显|严重|非常|太|有点|略|偏)?\s*(?:异常|偏高|过高|虚高|高于|低于|不正常|不合理|有问题|超标|翻倍)/g;
+const EXPLICIT_CHAT_SYMPTOM = /[PCBU][0-3][0-9A-F]{3}(?![A-Z0-9])|异响|抖动|失火|缺火|熄火|打不着|启动不了|启动困难|无法启动|不能启动|亮灯|故障灯|报警灯|告警灯|报警|告警|故障码|报故障|爆胎|鼓包|裂纹|开裂|渗漏|漏油|漏水|漏液|断裂|冒烟|焦糊味|烧焦味|跑偏|拉偏|刹不住|刹车软|制动软|制动失灵|刹车失灵|转向沉|方向盘抖|动力受限|失速|顿挫|打滑|过热|高温|水温高|机油灯|胎压报警|绝缘故障|高压故障|怠速不稳|转速不稳/i;
+const VEHICLE_DEFECT_TERM = /异常|超标|失效|损坏|故障|不正常|不稳|低于(?:标准|极限|下限|正常)|高于(?:标准|极限|上限|正常)|磨损(?:严重|到极限|超限)|含水量(?:高|超标)|亏电|偏磨|变形|松旷|(?:有点|发|略|轻微|明显|一直|老是|经常|剧烈)抖|抖(?:得|的)(?:厉害|严重|明显|不行|很|太|不停|不止)|发软|偏软|变软|发沉|变沉|发飘/;
+
+// Detect actual vehicle symptoms or faults disclosed in free-form chat while ignoring
+// negated symptom lists (e.g. "没有异响、抖动", "故障灯没亮") and price complaints ("报价异常").
+export function hasChatDisclosedSymptom(text: string): boolean {
+  const normalized = text
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, char => char.normalize("NFKC"))
+    .replace(PRICING_ANOMALY_PHRASE, "价格待核")
+    .replace(POSTPOSED_NEGATED_SYMPTOM, "正常")
+    .replace(NEGATED_CHAT_SYMPTOM, "正常");
+  return diagnosticClauses(normalized).some(clause => {
+    const cleaned = clause
+      .replace(PRICING_ANOMALY_PHRASE, "价格待核")
+      .replace(POSTPOSED_NEGATED_SYMPTOM, "正常")
+      .replace(NEGATED_CHAT_SYMPTOM, "正常");
+    if (EXPLICIT_CHAT_SYMPTOM.test(cleaned)) return true;
+    return VEHICLE_SYSTEM_TERM.test(cleaned) && VEHICLE_DEFECT_TERM.test(cleaned);
+  });
 }
 
 // Only the two formatting tags in the cycle guide are recognized. Everything else stays text.

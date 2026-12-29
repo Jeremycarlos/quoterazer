@@ -24,9 +24,9 @@ import {
 import * as prep from "../image-prep.ts";
 import type { RebuttalCard, TeleprompterSummary } from "../audit-review.ts";
 import {
-  CaptureSheet, clampLightboxZoom, computeAuditSummary, computePinchZoom, CopilotChatSheet, CopyButton, CycleGuideSheet,
+  buildBoundedAuditContext, CaptureSheet, clampLightboxZoom, computeAuditSummary, computePinchZoom, CopilotChatSheet, CopyButton, CycleGuideSheet,
   DraggableAuditDrawer, elements, GarageSheet, HomeDashboard, LaserScanTransition, OriginalReceiptModal,
-  PmTelemetrySheet, PriceLookupSheet, QuoteRazorApp, renderProbe, renderSheetProbe, rotateStroke90, SharePosterSheet,
+  PmTelemetrySheet, PriceLookupSheet, QuoteRazorApp, renderProbe, renderSheetProbe, resolveAuditBadge, rotateStroke90, SharePosterSheet,
   SpatialReceiptCanvas, validateVehicleInputs,
 } from "./react-fixture.ts";
 import manifest from "../../app/manifest.ts";
@@ -293,7 +293,6 @@ function assertReply(node: ReactNode, card: RebuttalCard) {
   assert.ok(html.includes(card.userReply));
   assert.ok(html.includes("依据：" + card.legalOrTechBasis));
   assert.ok(elements(node).some(child => child.type === CopyButton && child.props.value === card.userReply));
-  assert.doesNotMatch(html, /<input|<textarea/);
 }
 
 test("audit copilot follows the current summary and tone and appends or clears chip replies", t => {
@@ -302,9 +301,10 @@ test("audit copilot follows the current summary and tone and appends or clears c
   const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {}, summary, rebuttalCards }));
   const html = () => renderToStaticMarkup(chat.current);
   assert.match(html(), /现场沟通副驾/);
+  assert.match(html(), /<textarea[^>]*qr-chat-input/);
   assert.ok(html().includes(teleprompterStatus(summary)));
   assert.ok(html().includes(buildTeleprompterScript(summary, "gentle")));
-  assert.doesNotMatch(html(), /<input|<textarea|清空追问|顾问说：|礼貌内行/);
+  assert.doesNotMatch(html(), /清空追问|顾问说：|礼貌内行/);
   clickButton(chat.current, "依据条款");
   assert.ok(html().includes(buildTeleprompterScript(summary, "firmLegal")));
   summary = computeAuditSummary(SAMPLES.corolla, { symptomActive: true, checked: {}, editedPrices: {} });
@@ -332,9 +332,9 @@ test("pre-visit copilot filters chips by category without losing the conversatio
   const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
   const html = () => renderToStaticMarkup(chat.current);
   assert.match(html(), /现场沟通话术/);
-  assert.match(html(), /进店前提前备好应对思路/);
-  assert.match(html(), /点选上方常见场景，即刻生成带依据的沟通参考/);
-  assert.doesNotMatch(html(), /<input|<textarea|依据条款|法规硬刚|顾问说：|下一阶段接入/);
+  assert.match(html(), /进店前随时提问/);
+  assert.match(html(), /<textarea[^>]*qr-chat-input/);
+  assert.doesNotMatch(html(), /依据条款|法规硬刚|顾问说：|下一阶段接入/);
   for (const card of STANDALONE_REBUTTALS) assert.ok(html().includes(card.advisorClaim));
   clickButton(chat.current, "新能源");
   for (const card of STANDALONE_REBUTTALS) assert.equal(html().includes(card.advisorClaim), card.cat === "ev");
@@ -651,8 +651,8 @@ test("original receipt modal supports continuous 2-pointer pinch zoom (1x-3x), p
   });
   assert.match(html(), />244%<\/span>/);
 
-  // Entering crop mode locks photo width at 100%, exposes screen-reader active item identity, and ignores pinch gestures.
-  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("框选重识"))!;
+  // Entering crop mode via top segmented control locks photo width at 100%, exposes screen-reader active item identity, and ignores pinch gestures.
+  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("调框重识"))!;
   act(() => enterCrop.props.onClick());
   assert.match(html(), /width:100%/);
   assert.match(html(), /已选中第 2 项：/);
@@ -691,7 +691,7 @@ test("full-screen original viewer inherits privacy mask, switches to crop mode, 
   assert.match(html(), /显示原字/);
   assert.doesNotMatch(html(), /qr-pii/);
 
-  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("框选重识"))!;
+  const enterCrop = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("调框重识"))!;
   act(() => enterCrop.props.onClick());
   assert.match(html(), /ReactCrop__crop-selection/);
   assert.match(html(), /确认重识 #2/);
@@ -1225,7 +1225,7 @@ test("brake identifiers and raw safety terms block every proposed cut", () => {
     assert.equal(item.safetyGuardTriggered, true);
     assert.equal(item.isSafetyRelated, true);
     assert.equal(item.defaultCheckedToCut, false);
-    assert.equal(item.shortTag, "需索证核实");
+    assert.equal(item.shortTag, "安全必核");
     assert.deepEqual([item.fairPriceMin, item.fairPriceMax], [200, 450]);
     assert.match(item.plainReason, /证据|检测/);
     assert.doesNotMatch(item.symptomReason ?? "", /不用核实/);
@@ -2265,4 +2265,511 @@ test("OCR uses fractional printed vehicle age before date-derived age", () => {
   ]));
   assert.equal(vehicle.vehicleAgeYears, 1.5);
   assert.equal(vehicle.vehicleModelHint, "丰田");
+});
+
+test("original receipt modal uses top segmented switcher, removes duplicate footer crop CTA, and hides switcher on fallback", t => {
+  const stage1NoPii = { ...SAMPLES.corolla.stage1, privacyBoxes: [] };
+  const modal = renderProbe(t, () => {
+    const wrapper = OriginalReceiptModal({
+      open: true, initialMode: "view", initialItemId: "c2",
+      pages: [page], stage1: stage1NoPii, defaultMaskPii: true,
+      onAdjustBox() {}, onRecheckItem: async () => true, onClose() {},
+    })!;
+    return wrapper.type(wrapper.props);
+  });
+  const html = () => renderToStaticMarkup(modal.current);
+  assert.match(html(), /qr-lb-seg/);
+  assert.match(html(), /看原图/);
+  assert.match(html(), /调框重识/);
+  assert.match(html(), /双指捏合或双击缩放/);
+  assert.doesNotMatch(html(), /框选重识|隐私已遮|重置选框|确认重识/);
+
+  const cropBtn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("调框重识"))!;
+  act(() => cropBtn.props.onClick());
+  assert.match(html(), /重置选框/);
+  assert.match(html(), /确认重识 #2/);
+  assert.doesNotMatch(html(), /双指捏合或双击缩放|aria-label="放大"/);
+
+  const viewBtn = elements(modal.current).find(node => node.type === "button" && renderToStaticMarkup(node).includes("看原图"))!;
+  act(() => viewBtn.props.onClick());
+  assert.match(html(), /双指捏合或双击缩放/);
+  assert.doesNotMatch(html(), /重置选框|确认重识/);
+
+  const fallbackHtml = renderToStaticMarkup(createElement(OriginalReceiptModal, {
+    open: true, initialMode: "view", pages: [page], stage1: SAMPLES.corolla.stage1,
+    defaultMaskPii: true, fallbackMode: true, onAdjustBox() {}, onRecheckItem() {}, onClose() {},
+  }));
+  assert.doesNotMatch(fallbackHtml, /qr-lb-seg|调框重识|框选重识/);
+  assert.match(fallbackHtml, /隐私已遮/);
+  assert.match(fallbackHtml, /双指捏合或双击缩放/);
+});
+
+test("cross-model fluff aliases match deterministically without forcing verdicts on vehicle-dependent items", () => {
+  for (const [name, tier, expectedId] of [
+    ["核桃砂清洗积碳", "mainstream_ice", "engine_carbon_clean"],
+    ["核桃砂除碳", "luxury_bba", "engine_carbon_clean"],
+    ["进气门核桃砂除碳", "luxury_bba", "engine_carbon_clean"],
+    ["干冰除碳", "luxury_bba", "engine_carbon_clean"],
+    ["发动机润滑系统清洗", "mainstream_ice", "engine_internal_flush"],
+    ["润滑系统清洗", "luxury_bba", "engine_internal_flush"],
+    ["会员卡", "mainstream_ice", "membership_card"],
+    ["储值权益套餐", "luxury_bba", "membership_card"],
+    ["VIP养护会员卡", "new_energy_ev", "membership_card"],
+    ["保养年卡", "new_energy_ev", "membership_card"],
+  ] as const) {
+    const match = matchBenchmarkItem(name, tier);
+    assert.equal(match.matched, true, name);
+    assert.equal(match.standardId, expectedId, name);
+    assert.equal(match.item?.defaultVerdict, "suggest_cut", name);
+  }
+  const kbById = new Map(getBenchmarkKB().items.map(item => [item.standardId, item]));
+  for (const id of ["spark_plug", "coolant", "fuel_filter", "transmission_fluid", "reducer_oil"]) {
+    assert.equal(kbById.get(id)?.defaultVerdict, "verify_evidence", id);
+  }
+  // Unrelated lubrication-cleaning items must NOT be misclassified as engine_internal_flush
+  assert.equal(matchBenchmarkItem("变速箱润滑系统清洗", "mainstream_ice").matched, false);
+  assert.equal(matchBenchmarkItem("底盘润滑系统清洗", "luxury_bba").matched, false);
+});
+
+test("safety guardrail preserves detailed model analysis while scrubbing PII, stripping fake laws, and blocking cut advice", () => {
+  const brakeVerify: AuditedItem = {
+    ...SAMPLES.bmw.stage2.auditedItems[1],
+    verdict: "verify_evidence",
+    defaultCheckedToCut: false,
+    safetyGuardTriggered: true,
+    plainReason: "4万公里需对照《保养手册》周期与《虚构办法》第9条，车主林思远手机13812345678，4S报价680元略高于专修260-480元，请当面用数字检测仪复核含水量。",
+  };
+  const guarded = applySafetyGuardrail(brakeVerify, normal);
+  assert.equal(guarded.triggered, true);
+  assert.equal(guarded.item.verdict, "verify_evidence");
+  assert.equal(guarded.item.safetyGuardTriggered, true);
+  assert.equal(guarded.item.defaultCheckedToCut, false);
+  assert.equal(guarded.item.shortTag, "安全必核");
+  assert.match(guarded.item.plainReason, /^安全件请先核实检测数据：/);
+  assert.match(guarded.item.plainReason, /《保养手册》/);
+  assert.match(guarded.item.plainReason, /680元略高于专修260-480元/);
+  assert.doesNotMatch(guarded.item.plainReason, /虚构办法|13812345678|林思远/);
+
+  const twice = applySafetyGuardrail(guarded.item, normal);
+  assert.equal(twice.item.plainReason, guarded.item.plainReason);
+
+  const unsafe = applySafetyGuardrail({
+    ...brakeVerify,
+    verdict: "verify_evidence",
+    plainReason: "报价偏高建议直接删除刹车油不用更换。",
+  }, normal);
+  assert.doesNotMatch(unsafe.item.plainReason, /删除|不用更换/);
+  assert.match(unsafe.item.plainReason, /涉及行车安全或异常症状/);
+
+  // DIY / self-service / deferral advice on safety items must also fall back safely
+  for (const diyReason of [
+    "刹车片报价太贵了，建议自己动手更换。",
+    "报价偏高，可网购配件自己装省下工时费。",
+    "当前公里数不算高，建议暂缓更换刹车片。",
+    "报价太贵了，不推荐更换。",
+    "刹车片报价太高，建议下次保养再换。",
+    "刹车片厚度不足，先不要更换。",
+    "刹车片磨损严重，建议自行维修。",
+    "刹车片厚度不足，无需立即更换。",
+    "刹车片磨损超过极限，建议延迟更换。",
+    "刹车片厚度低于安全值，建议再开5000公里。",
+    "刹车片厚度不足，建议过几天再换。",
+    "刹车片厚度不足，建议下个月再换。",
+    "刹车片磨损严重，可以推迟到下次保养。",
+    "刹车片厚度不足，暂时不用考虑更换。",
+    "刹车片检测不合格，可以晚点处理。",
+    "刹车片厚度不足，不必现在就换。",
+    "请先核对手册，刹车片完全可以不更换。",
+    "请先核对手册，刹车片没有必要更换。",
+    "请先核对手册，刹车片无需进行更换。",
+    "请先核对手册，刹车片可再用5000公里。",
+    "请先核实刹车片厚度，先跑5000公里再换。",
+    "请先核实刹车片厚度，已低于磨损极限也可以等到下次保养。",
+    "请先核实刹车片厚度，已低于磨损极限也可以等下次保养。",
+    "刹车片无需测量厚度，直接授权施工。",
+    "刹车片厚度不足，检测不合格。",
+    "报价680元偏高。",
+  ]) {
+    const blocked = applySafetyGuardrail({ ...brakeVerify, verdict: "verify_evidence", plainReason: diyReason }, normal);
+    assert.match(blocked.item.plainReason, /涉及行车安全或异常症状/, diyReason);
+    assert.doesNotMatch(blocked.item.plainReason, /自己动手|网购|暂缓|不推荐|下次保养再换|先不要更换|自行维修|无需立即更换|延迟更换|再开5000公里|过几天再换|下个月再换|推迟到下次保养|暂时不用考虑更换|晚点处理|不必现在就换|可以不更换|没有必要更换|无需进行更换|可再用5000公里|先跑5000公里再换|等到?下次保养|无需测量厚度/, diyReason);
+  }
+
+  // Fabricated manual page numbers, ranges, and P.xx abbreviations inside guarded explanations are stripped cleanly without touching OBD codes or maintenance values
+  for (const [input, expected] of [
+    ["请核对《保养手册》第99页的制动液周期。", "安全件请先核实检测数据：请核对《保养手册》的制动液周期。"],
+    ["请核对《保养手册》第3-5页与《保养手册》P.58，并检查故障码 P0301。", "安全件请先核实检测数据：请核对《保养手册》与《保养手册》，并检查故障码 P0301。"],
+    ["请核对《保养手册》P.58，3年或4万公里更换制动液。", "安全件请先核实检测数据：请核对《保养手册》，3年或4万公里更换制动液。"],
+    ["请核对《保养手册》P.58、40000公里更换与P.58、24个月周期，故障码《保养手册》P0301。", "安全件请先核实检测数据：请核对《保养手册》、40000公里更换与、24个月周期，故障码《保养手册》P0301。"],
+    ["刹车油先核对手册周期，再用专业数字含水量检测仪复核。", "安全件请先核实检测数据：刹车油先核对手册周期，再用专业数字含水量检测仪复核。"],
+  ]) {
+    const manualPage = applySafetyGuardrail({ ...brakeVerify, verdict: "verify_evidence", plainReason: input }, normal);
+    assert.equal(manualPage.item.plainReason, expected);
+  }
+
+  // Legitimate price negotiation, billing request (先开具), and refusal-to-provide-evidence guidance on safety items MUST be preserved
+  for (const safeReason of [
+    "刹车片可以砍价，先让技师提供实测厚度。",
+    "如果技师拒绝提供刹车片厚度数据，请换一家店复核。",
+    "请先开具刹车片的分项报价单，核对工时和配件费。",
+    "制动液属于安全件，报价680元略高，请先核对手册周期并用数字检测仪复核含水量，不建议删减或延后。",
+  ]) {
+    const kept = applySafetyGuardrail({ ...brakeVerify, verdict: "verify_evidence", plainReason: safeReason }, normal);
+    assert.equal(kept.item.plainReason, `安全件请先核实检测数据：${safeReason}`);
+  }
+});
+
+test("audit drawer distinguishes 安全必核 from refined verify shortTag and wires per-card 问副驾", () => {
+  assert.deepEqual(resolveAuditBadge({ verdict: "verify_evidence", safetyGuardTriggered: true, shortTag: "需索证核实" }),
+    { tone: "safety", label: "安全必核" });
+  assert.deepEqual(resolveAuditBadge({ verdict: "verify_evidence", safetyGuardTriggered: false, shortTag: "核对手册周期" }),
+    { tone: "verify", label: "核对手册周期" });
+  assert.deepEqual(resolveAuditBadge({ verdict: "verify_evidence", safetyGuardTriggered: false, shortTag: "需索证核实" }),
+    { tone: "verify", label: "核对周期/报价" });
+  assert.deepEqual(resolveAuditBadge({ verdict: "verify_evidence", safetyGuardTriggered: false, shortTag: "这是一段超过十个字的过长短标签" }),
+    { tone: "verify", label: "核对周期/报价" });
+  assert.deepEqual(resolveAuditBadge({ verdict: "verify_evidence", safetyGuardTriggered: false, shortTag: "" }),
+    { tone: "verify", label: "核对周期/报价" });
+
+  const customBmw = structuredClone(SAMPLES.bmw);
+  customBmw.stage2.auditedItems[2].shortTag = "核实旧件烧蚀";
+  const html = renderToStaticMarkup(createElement(DraggableAuditDrawer, {
+    result: customBmw, theme: "ferrari", onThemeChange() {}, onBack() {},
+    onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {},
+    onAskItem() {},
+  }));
+  assert.match(html, /sp-safety[^>]*>.*安全必核/);
+  assert.match(html, /sp-verify[^>]*>.*核实旧件烧蚀/);
+  assert.match(html, /qr-card-ask-btn/);
+  assert.match(html, /问副驾/);
+});
+
+test("streaming copilot chat sends audit context with focused item, streams deltas, accumulates usage in telemetry, and handles stop & 401 passcode", async t => {
+  const summary = computeAuditSummary(SAMPLES.bmw);
+  const focusedItem = summary.items[2];
+  const usages: review.DetectionUsage[] = [];
+  const payloads: unknown[] = [];
+
+  let callCount = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    callCount++;
+    payloads.push(JSON.parse(String(init?.body)));
+    if (callCount === 2) {
+      return Response.json({ code: "PASSCODE_REQUIRED", message: "请输入体验口令" }, { status: 401 });
+    }
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: {"type":"delta","text":"结合 4.2 万公里车况，"}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"delta","text":"请先让技师拆检旧件看电极是否烧蚀。"}\n\n'));
+        controller.enqueue(encoder.encode('data: {"type":"done","text":"结合 4.2 万公里车况，请先让技师拆检旧件看电极是否烧蚀。","replaced":false,"usage":{"calls":1,"inputTokens":320,"outputTokens":85,"estimatedCostRmb":0.0013}}\n\n'));
+        controller.close();
+      },
+    }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const chat = renderSheetProbe(t, () => CopilotChatSheet({
+    open: true, onClose() {}, summary, rebuttalCards: SAMPLES.bmw.stage2.rebuttalCards,
+    auditMeta: { model: "宝马 325Li", mileageKm: 42300, vehicleAgeYears: 3, vehicleTier: "luxury_bba", maintenanceStage: "major" },
+    focusedItem, onClearFocusedItem() {}, onChatUsage: usage => usages.push(usage),
+  }));
+  const html = () => renderToStaticMarkup(chat.current);
+  assert.match(html(), /聚焦追问/);
+  assert.match(html(), /原厂铱金火花塞一套/);
+
+  const textarea = () => elements(chat.current).find(node => node.type === "textarea")!;
+  const form = () => elements(chat.current).find(node => node.type === "form")!;
+  act(() => textarea().props.onChange({ target: { value: "4万公里必须换火花塞吗？" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+
+  assert.equal(payloads.length, 1);
+  const sent = payloads[0] as { messages: Array<{ role: string; content: string }>; auditContext: { focusedItemId: string; vehicleModelHint: string } };
+  assert.equal(sent.messages[0].content, "4万公里必须换火花塞吗？");
+  assert.equal(sent.auditContext.focusedItemId, focusedItem.itemId);
+  assert.equal(sent.auditContext.vehicleModelHint, "宝马 325Li");
+  assert.match(html(), /结合 4\.2 万公里车况，请先让技师拆检旧件看电极是否烧蚀。/);
+  assert.match(html(), /1\/10 轮/);
+  assert.ok(elements(chat.current).some(node => node.type === CopyButton && node.props.value === "结合 4.2 万公里车况，请先让技师拆检旧件看电极是否烧蚀。"));
+  assert.deepEqual(usages, [{ calls: 1, inputTokens: 320, outputTokens: 85, estimatedCostRmb: 0.0013 }]);
+
+  // Second turn triggers 401 PASSCODE_REQUIRED -> surfaces inline passcode input cleanly and does NOT consume a turn
+  act(() => textarea().props.onChange({ target: { value: "顾问说不换就脱保怎么回？" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  assert.match(html(), /请输入体验口令/);
+  assert.match(html(), /验证并发送/);
+  assert.match(html(), /1\/10 轮/);
+
+  // Entering passcode and retrying replaces the failed turn instead of sending duplicates or spending 2 turns
+  const passcodeInput = elements(chat.current).find(node => node.type === "input" && node.props.type === "password")!;
+  act(() => passcodeInput.props.onChange({ target: { value: "demo-pass" } }));
+  const retryBtn = elements(chat.current).find(node => node.type === "button" && node.props.children === "验证并发送")!;
+  await act(async () => { await retryBtn.props.onClick(); });
+  assert.match(html(), /2\/10 轮/);
+  const retriedPayload = payloads[2] as { messages: Array<{ role: string; content: string }> };
+  assert.equal(retriedPayload.messages.filter(m => m.content === "顾问说不换就脱保怎么回？").length, 1);
+
+  // Clicking preset rebuttal cards many times must NOT push earlier AI symptom/context messages out of historyForApi
+  const presetDiv = elements(chat.current).find(node => node.type === "div" && node.props.className === "qr-chat-chips");
+  const presetBtn = presetDiv ? elements(presetDiv).find(node => node.type === "button") : undefined;
+  assert.ok(presetBtn);
+  for (let i = 0; i < 12; i++) act(() => presetBtn.props.onClick());
+  act(() => textarea().props.onChange({ target: { value: "第三问确认历史未丢失" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  const afterPresetsPayload = payloads[3] as { messages: Array<{ role: string; content: string }>; activePreset?: { advisorClaim: string; userReply?: string } };
+  assert.ok(afterPresetsPayload.messages.some(m => m.content === "4万公里必须换火花塞吗？"));
+  assert.equal(afterPresetsPayload.messages.some(m => m.content.startsWith("顾问说：")), false);
+  assert.ok(afterPresetsPayload.activePreset?.advisorClaim);
+  assert.ok((afterPresetsPayload.activePreset?.userReply?.length ?? 0) <= 600);
+
+  // Verify truncated error event with usage still accounts for API cost without counting as a valid turn
+  const prevCalls = usages.length;
+  fetchMock.mock.mockImplementationOnce(async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode(
+        'data: {"type":"error","code":"TRUNCATED_RESPONSE","message":"回复过长被截断","usage":{"calls":1,"inputTokens":180,"outputTokens":700,"estimatedCostRmb":0.006}}\n\n',
+      ));
+      controller.close();
+    },
+  }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } }));
+  act(() => textarea().props.onChange({ target: { value: "触发截断计费测试" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  assert.equal(usages.length, prevCalls + 1);
+  assert.deepEqual(usages.at(-1), { calls: 1, inputTokens: 180, outputTokens: 700, estimatedCostRmb: 0.006 });
+  assert.match(html(), /3\/10 轮/);
+
+  // Disclosing an abnormal symptom in chat switches local status/opening/presets to verification-only without mutating report checkboxes
+  act(() => textarea().props.onChange({ target: { value: "最近发动机抖动明显，这些项目怎么处理？" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  assert.match(html(), /异常症状索证模式/);
+  assert.doesNotMatch(html(), /这些附加项目必须一起做/);
+  assert.equal(summary.symptomActive, false);
+
+  // Verify PmTelemetrySheet accumulates chatUsage into total cost and token display
+  const telemetryHtml = renderToStaticMarkup(createElement(PmTelemetrySheet, {
+    open: true, onClose() {}, stage2: SAMPLES.bmw.stage2, chatUsage: usages[0],
+  }));
+  assert.match(telemetryHtml, /含副驾对话 1 轮/);
+  assert.match(telemetryHtml, /¥0\.0593 \/ 单/);
+  assert.match(telemetryHtml, /4,210 in \/ 2,005 out/);
+});
+
+test("card 问副驾 opens CopilotChatSheet with item focus while leaving report checkboxes intact", t => {
+  const items: review.TeleprompterItem[] = [];
+  const drawerWithAsk = renderProbe(t, () => {
+    const el = DraggableAuditDrawer({
+      result: SAMPLES.corolla, theme: "ferrari", onThemeChange() {}, onBack() {},
+      onOpenTelemetry() {}, onOpenShare() {}, onOpenTeleprompter() {},
+      onAskItem: item => items.push(item),
+    });
+    const rendered = el.type(el.props);
+    return { rendered, nodes: elements(rendered) };
+  });
+  assert.equal((renderToStaticMarkup(drawerWithAsk.current.rendered).match(/qr-card-ask-btn/g) ?? []).length, SAMPLES.corolla.stage2.auditedItems.length);
+  const cardsWithAsk = drawerWithAsk.current.nodes.filter(node => typeof node.props.onAskCopilot === "function");
+  assert.equal(cardsWithAsk.length, SAMPLES.corolla.stage2.auditedItems.length);
+  act(() => cardsWithAsk[0].props.onAskCopilot());
+  assert.equal(items.length, 1);
+  assert.equal(items[0].rawName, SAMPLES.corolla.stage2.auditedItems[1].rawName);
+});
+
+test("copilot chat supports stopping an in-flight stream and enforces the 10-turn UI limit", async t => {
+  let aborted = false;
+  let turn = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    turn++;
+    if (turn === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"delta","text":"正在分析"}\n\n'));
+          init?.signal?.addEventListener("abort", () => {
+            aborted = true;
+            try { controller.close(); } catch {}
+          });
+        },
+      }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    }
+    const encoder = new TextEncoder();
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode(`data: {"type":"done","text":"第 ${turn} 轮回复","replaced":false}\n\n`));
+        controller.close();
+      },
+    }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
+  const html = () => renderToStaticMarkup(chat.current);
+  const textarea = () => elements(chat.current).find(node => node.type === "textarea")!;
+  const form = () => elements(chat.current).find(node => node.type === "form")!;
+
+  // Turn 1: start streaming then hit Stop button — partial unvalidated text is discarded and turn does NOT count
+  act(() => textarea().props.onChange({ target: { value: "第一问" } }));
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = form().props.onSubmit({ preventDefault() {} });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  const stopBtn = elements(chat.current).find(node => node.type === "button" && node.props["aria-label"] === "停止生成");
+  assert.ok(stopBtn);
+  act(() => stopBtn.props.onClick());
+  await act(async () => { await pending; });
+  assert.equal(aborted, true);
+  assert.match(html(), /已停止生成/);
+  assert.doesNotMatch(html(), /1\/10 轮/);
+  assert.equal(elements(chat.current).some(node => node.type === CopyButton && node.props.value === "正在分析"), false);
+
+  // 10 successful turns reach the 10-turn cap
+  for (let i = 1; i <= 10; i++) {
+    act(() => textarea().props.onChange({ target: { value: `第 ${i} 问` } }));
+    await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  }
+  assert.match(html(), /10\/10 轮/);
+  assert.equal(textarea().props.disabled, true);
+});
+
+test("buildBoundedAuditContext caps oversized 65-row quotes to <=50 rows while keeping focused and safety items", () => {
+  const base = computeAuditSummary(SAMPLES.bmw);
+  const items = Array.from({ length: 65 }, (_, idx) => ({
+    ...base.items[0],
+    itemId: `L${idx + 1}`,
+    seq: idx + 1,
+    rawName: idx === 62 ? "刹车片更换" : `普通维修项 ${idx + 1}`,
+    verdict: idx === 62 ? ("verify_evidence" as const) : ("standard_keep" as const),
+    safetyGuardTriggered: idx === 62,
+    isSafetyRelated: idx === 62,
+    plainReason: "详细分析".repeat(40),
+  }));
+  const focused = items[64];
+  const bounded = buildBoundedAuditContext({ ...base, items }, { model: "宝马 X3" }, focused);
+  assert.ok(bounded);
+  assert.ok(bounded.items.length <= 50);
+  assert.equal(bounded.focusedItemId, focused.itemId);
+  assert.ok(bounded.items.some(row => row.itemId === focused.itemId && Boolean(row.plainReason)));
+  assert.ok(bounded.items.some(row => row.itemId === "L63" && row.safetyGuardTriggered));
+  // Non-focused items omit plainReason to stay well under the 64 KiB payload cap
+  assert.equal(bounded.items.find(row => row.itemId === "L1")?.plainReason, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded), "utf8") < 16 * 1024);
+});
+
+test("Round 15 regressions: guarded plainReason rejects mixed unsafe clauses, mild symptoms trigger verification, and stopped symptom turns propagate to API", async t => {
+  // 1. Guarded safety rationale must reject unsafe clauses even when paired with a verification cue
+  for (const unsafeReason of [
+    "刹车片暂时没有更换的必要，请先核实厚度。",
+    "刹车片不需要，请先核实厚度。",
+    "制动液目前没啥必要，先核对含水量。",
+  ]) {
+    const guarded = applySafetyGuardrail({
+      ...SAMPLES.bmw.stage2.auditedItems[1],
+      rawName: "前刹车片更换",
+      matchedStandardId: "brake_pads",
+      verdict: "verify_evidence",
+      plainReason: unsafeReason,
+    }, { hasAbnormalSymptom: false, isBenchmarkSafetyCritical: true });
+    assert.equal(guarded.triggered, true);
+    assert.match(guarded.item.plainReason, /^涉及行车安全或异常症状/);
+    assert.doesNotMatch(guarded.item.plainReason, /没有更换的必要|不需要|没啥必要/);
+  }
+
+  // 2. Mild symptoms ("不严重") still count as present symptoms, while negated existence/thresholds do not
+  assert.equal(review.hasChatDisclosedSymptom("发动机异响不严重，能取消节气门清洗吗？"), true);
+  assert.equal(review.hasChatDisclosedSymptom("刹车抖动不严重，先问下报价"), true);
+  assert.equal(review.hasChatDisclosedSymptom("没有异响，故障灯没亮，含水量未超标，磨损不严重"), false);
+
+  // 3. Stopped symptom-disclosure turn propagates symptomActive & symptomDisclosed on the next request
+  const seenPayloads: Array<Record<string, unknown>> = [];
+  let call = 0;
+  const fetchMock = t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    call++;
+    seenPayloads.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    if (call === 1) {
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('data: {"type":"delta","text":"正在核查"}\n\n'));
+          init?.signal?.addEventListener("abort", () => { try { controller.close(); } catch {} });
+        },
+      }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+    }
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"done","text":"请先核实故障码后再决定。","replaced":false}\n\n'));
+        controller.close();
+      },
+    }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  });
+  t.after(() => fetchMock.mock.restore());
+
+  const summary = computeAuditSummary(SAMPLES.corolla);
+  const chat = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {}, summary }));
+  const textarea = () => elements(chat.current).find(node => node.type === "textarea")!;
+  const form = () => elements(chat.current).find(node => node.type === "form")!;
+
+  act(() => textarea().props.onChange({ target: { value: "最近发动机抖动厉害" } }));
+  let firstPending!: Promise<void>;
+  await act(async () => {
+    firstPending = form().props.onSubmit({ preventDefault() {} });
+    await new Promise(resolve => setTimeout(resolve, 10));
+  });
+  const stopBtn = elements(chat.current).find(node => node.type === "button" && node.props["aria-label"] === "停止生成");
+  assert.ok(stopBtn);
+  act(() => stopBtn.props.onClick());
+  await act(async () => { await firstPending; });
+
+  act(() => textarea().props.onChange({ target: { value: "能取消节气门清洗吗？" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+
+  assert.equal(seenPayloads.length, 2);
+  const second = seenPayloads[1] as { auditContext?: { symptomActive?: boolean }; symptomDisclosed?: boolean; messages: unknown[] };
+  assert.equal(second.auditContext?.symptomActive, true);
+  assert.equal(second.symptomDisclosed, true);
+  assert.equal(second.messages.length, 1);
+});
+
+test("Round 16 regressions: 本人 owner redaction, intervening-component unsafe rationale, colloquial/negated symptoms, and pre-visit symptom preset lockout", async t => {
+  // 1. "车主本人张三要求检查" must still redact 张三 while preserving "车主本人要求检查" and Article 32 "车主自主选择"
+  const redacted = scrubPiiText("车主本人张三要求检查", { allowPartNumber: false });
+  assert.equal(redacted.piiFound, true);
+  assert.equal(redacted.scrubbed, "[已脱敏]要求检查");
+  assert.equal(scrubPiiText("车主本人要求检查", { allowPartNumber: false }).scrubbed, "车主本人要求检查");
+  assert.equal(scrubPiiText("不得以限制车主自主选择维保企业为由拒绝承担三包责任", { allowPartNumber: false }).piiFound, false);
+
+  // 2. Guarded safety rationale rejects "请先核实厚度，无需对刹车片进行更换。"
+  const guarded = applySafetyGuardrail({
+    ...SAMPLES.bmw.stage2.auditedItems[1],
+    rawName: "前刹车片更换",
+    matchedStandardId: "brake_pads",
+    verdict: "verify_evidence",
+    plainReason: "请先核实厚度，无需对刹车片进行更换。",
+  }, { hasAbnormalSymptom: false, isBenchmarkSafetyCritical: true });
+  assert.equal(guarded.triggered, true);
+  assert.match(guarded.item.plainReason, /^涉及行车安全或异常症状/);
+  assert.doesNotMatch(guarded.item.plainReason, /无需对刹车片进行更换/);
+
+  // 3. Colloquial engine symptoms trigger verification; negated symptoms (including vehicle-prefixed) do not
+  for (const pos of ["发动机抖得厉害，能不能不修？", "发动机有点抖", "发动机怠速不稳", "刹车发软"]) {
+    assert.equal(review.hasChatDisclosedSymptom(pos), true, pos);
+  }
+  for (const neg of ["没有失火", "没有出现启动困难", "没有发动机抖动", "发动机不抖", "手抖点错了"]) {
+    assert.equal(review.hasChatDisclosedSymptom(neg), false, neg);
+  }
+
+  // 4. Pre-visit mode replaces standalone cut presets with verification-only cards once a symptom is disclosed
+  const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('data: {"type":"done","text":"请先让技师提供高压绝缘检测报告。","replaced":false}\n\n'));
+      controller.close();
+    },
+  }), { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } }));
+  t.after(() => fetchMock.mock.restore());
+
+  const previsit = renderSheetProbe(t, () => CopilotChatSheet({ open: true, onClose() {} }));
+  const textarea = () => elements(previsit.current).find(node => node.type === "textarea")!;
+  const form = () => elements(previsit.current).find(node => node.type === "form")!;
+
+  act(() => textarea().props.onChange({ target: { value: "电车报高压绝缘故障怎么办？" } }));
+  await act(async () => { await form().props.onSubmit({ preventDefault() {} }); });
+  const previsitHtml = renderToStaticMarkup(previsit.current);
+  assert.match(previsitHtml, /异常症状索证模式/);
+  assert.doesNotMatch(previsitHtml, /三电深度检测不做会脱保|发动机内部清洗不做会伤车/);
 });

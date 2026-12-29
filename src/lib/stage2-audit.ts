@@ -554,7 +554,7 @@ function redactReceipt(stage1: Stage1Output, attribution = diagnosticAttribution
   return { stage1: { ...stage1, rejectionReason, detectedMeta, lineItems }, preRedactedSafetyIds, preRedactedUnattributedAlert };
 }
 
-function checkAccess(request: Request, rateLimit: typeof defaultEngine.rateLimit) {
+export function checkAccess(request: Request, rateLimit: typeof defaultEngine.rateLimit) {
   const ip = ["x-vercel-forwarded-for", "x-real-ip", "x-forwarded-for"]
     .map(key => request.headers.get(key)?.split(",")[0].trim()).find(Boolean) || "local";
   const { allowed, retryAfterSec } = rateLimit(ip);

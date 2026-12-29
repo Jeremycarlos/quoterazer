@@ -985,8 +985,8 @@ async function checkSamples(defs, validator) {
   for (const card of STANDALONE_REBUTTALS) checkCodes(card.lawCodes);
 
   const standards = new Map(kb.items.map(item => [item.standardId, item]));
-  assert.equal(kb.items.length, 20);
-  assert.equal(standards.size, 20);
+  assert.equal(kb.items.length, 21);
+  assert.equal(standards.size, 21);
   const brakeGuidance = [
     ...Object.values(CYCLE_GUIDES),
     PRICE_BENCHMARKS.find(row => row.name.includes("制动液")).tip,
