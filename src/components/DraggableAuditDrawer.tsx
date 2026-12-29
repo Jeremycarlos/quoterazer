@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
-import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, Crop, MessageSquare, Moon, Pencil, Share2, ShieldAlert, Sun, Tag } from "lucide-react";
+import { Activity, Check, ChevronDown, ChevronLeft, CircleMinus, Crop, FileSearch, MessageSquare, Moon, Pencil, Share2, ShieldAlert, Sun, Tag } from "lucide-react";
 import { evidenceHold, formatMoney, reportVehicle, reviewSumCheck } from "@/lib/audit-review";
 import type { PreparedPage } from "@/lib/image-prep";
 import type { AuditedItem, Box2D, FinalAuditResult, Verdict } from "@/types/audit";
@@ -57,6 +57,7 @@ export interface DraggableAuditDrawerProps {
   onOpenTelemetry: () => void;
   onOpenShare: (summary: AuditReviewSummary) => void;
   onOpenTeleprompter: (summary: AuditReviewSummary) => void;
+  onAskItem?: (item: ReviewItem) => void;
   onToast?: (message: string) => void;
 }
 
@@ -76,7 +77,7 @@ function reviewItem(item: AuditedItem, review: AuditReviewState): ReviewItem {
 
   if (review.symptomActive) {
     return {
-      ...current, verdict: "verify_evidence", shortTag: verdictPresentation.verify_evidence.label,
+      ...current, verdict: "verify_evidence", shortTag: "安全必核",
       safetyGuardTriggered: true, defaultCheckedToCut: false, checked: false,
       plainReason: item.symptomReason ?? (item.verdict === "verify_evidence" ? item.plainReason
         : "车辆有异常症状，请先核对故障码、检测记录和手册要求，再决定是否施工。"),
@@ -113,16 +114,39 @@ export function computeAuditSummary(result: FinalAuditResult, review: AuditRevie
   };
 }
 
-const verdictIcons = {
-  suggest_cut: CircleMinus, negotiate_or_diy: Tag, verify_evidence: ShieldAlert, standard_keep: Check,
+const badgeIcons = {
+  cut: CircleMinus, diy: Tag, safety: ShieldAlert, verify: FileSearch, keep: Check,
 };
+const verdictIcons = {
+  suggest_cut: CircleMinus, negotiate_or_diy: Tag, verify_evidence: FileSearch, standard_keep: Check,
+};
+const GENERIC_VERIFY_TAGS = new Set(["", "需索证核实", "索证核实", "核实", "待核实"]);
 const confidenceLabels = { high: "高置信", medium: "中置信", low: "低置信" };
 const detents: ReadonlyArray<readonly [DrawerDetent, string]> = [["peek", "看原单"], ["half", "同屏"], ["full", "全屏"]];
 
-export function VerdictBadge({ verdict, label }: { verdict: Verdict; label?: string }) {
-  const { tone, label: defaultLabel } = verdictPresentation[verdict];
-  const Icon = verdictIcons[verdict];
-  return <span className={`s-pill sp-${tone} whitespace-nowrap`}><Icon size={11} aria-hidden="true" />{label ?? defaultLabel}</span>;
+export function resolveAuditBadge(
+  item: Pick<AuditedItem, "verdict" | "safetyGuardTriggered" | "shortTag">,
+): { tone: keyof typeof badgeIcons; label: string } {
+  if (item.safetyGuardTriggered) {
+    return { tone: "safety", label: "安全必核" };
+  }
+  if (item.verdict === "verify_evidence") {
+    const tag = item.shortTag.trim();
+    const label = !GENERIC_VERIFY_TAGS.has(tag) && tag.length <= 10 ? tag : "核对周期/报价";
+    return { tone: "verify", label };
+  }
+  const preset = verdictPresentation[item.verdict];
+  return {
+    tone: preset.tone as keyof typeof badgeIcons,
+    label: preset.label,
+  };
+}
+
+export function VerdictBadge({ verdict, label, tone }: { verdict: Verdict; label?: string; tone?: keyof typeof badgeIcons }) {
+  const preset = verdictPresentation[verdict];
+  const resolvedTone = tone ?? (preset.tone as keyof typeof badgeIcons);
+  const Icon = tone ? badgeIcons[tone] : verdictIcons[verdict];
+  return <span className={`s-pill sp-${resolvedTone} whitespace-nowrap`}><Icon size={11} aria-hidden="true" />{label ?? preset.label}</span>;
 }
 
 function PriceEditor({ item, flagged, onCommit }: { item: ReviewItem; flagged: boolean; onCommit: (price: number) => void }) {
@@ -158,11 +182,12 @@ function priceAdvisory(item: ReviewItem, ocrConfidence?: number) {
   return "行情置信度偏低，仅作估算";
 }
 
-function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onFocusItem, onOpenCrop, onCheck, onEdit }: {
+function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onFocusItem, onOpenCrop, onAskCopilot, onCheck, onEdit }: {
   item: ReviewItem; symptomActive: boolean; spotlight: boolean; flagged: boolean; ocrConfidence?: number; onFocusItem: () => void;
-  onOpenCrop?: () => void; onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
+  onOpenCrop?: () => void; onAskCopilot?: () => void; onCheck: (checked: boolean) => void; onEdit: (price: number) => void;
 }) {
   const checking = item.verdict === "verify_evidence";
+  const badge = resolveAuditBadge(item);
   const advisory = priceAdvisory(item, ocrConfidence);
   return <article data-cid={item.itemId} className={`acard ${spotlight ? "spotlight" : ""}`}
     onClick={event => {
@@ -177,7 +202,7 @@ function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onF
           <PriceEditor item={item} flagged={flagged} onCommit={onEdit} />
         </div>
         <div className="ac-sub">
-          <VerdictBadge verdict={item.verdict} />
+          <VerdictBadge verdict={item.verdict} tone={badge.tone} label={badge.label} />
           <span className="ac-fair tabular text-right">
             {item.fairPriceMax > 0 ? `参考 ${formatMoney(item.fairPriceMin)}–${formatMoney(item.fairPriceMax).slice(1)}`
               : checking ? "核实后询价" : !advisory && "常规免做 ¥0"}
@@ -200,9 +225,15 @@ function AuditCard({ item, symptomActive, spotlight, flagged, ocrConfidence, onF
               {item.evWarrantyTip && <p className="mt-1 text-[var(--diy)]">{item.evWarrantyTip}</p>}
             </div>
           </details>
-          {onOpenCrop && <button type="button" className="qr-card-crop-btn shrink-0" onClick={onOpenCrop}>
-            <Crop size={11} aria-hidden="true" />调框重识
-          </button>}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onAskCopilot && <button type="button" className="qr-card-ask-btn"
+              aria-label={`就第 ${item.seq} 项 ${item.rawName} 问副驾`} onClick={onAskCopilot}>
+              <MessageSquare size={11} aria-hidden="true" />问副驾
+            </button>}
+            {onOpenCrop && <button type="button" className="qr-card-crop-btn" onClick={onOpenCrop}>
+              <Crop size={11} aria-hidden="true" />调框重识
+            </button>}
+          </div>
         </div>
       </div>
     </div>
@@ -224,7 +255,7 @@ function AuditReport({
   result, pages, vehicleContext, suspectItemId, review: controlledReview, onReviewChange, onHeightChange, initialDetent = "half",
   maskPii: controlledMask, onMaskPiiChange, fallbackMode = false, notice, onEditVehicle,
   onAdjustBox, onRecheckItem, recheckingItemId,
-  theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onToast,
+  theme, onThemeChange, onBack, onOpenTelemetry, onOpenShare, onOpenTeleprompter, onAskItem, onToast,
 }: DraggableAuditDrawerProps) {
   const [localReview, setReview] = useState<AuditReviewState>(emptyReview);
   const [localMask, setMask] = useState(true);
@@ -385,6 +416,7 @@ function AuditReport({
     return <AuditCard key={item.itemId} item={item} symptomActive={review.symptomActive} spotlight={spotlight?.id === item.itemId}
       flagged={suspectLine?.id === item.itemId} ocrConfidence={ocrById.get(item.itemId)}
       onFocusItem={() => changeSpotlight(item.itemId, "card")}
+      onAskCopilot={onAskItem ? () => onAskItem(item) : undefined}
       onOpenCrop={canCropItems ? () => {
         setSpotlight(previous => ({ id: item.itemId, origin: "card", request: (previous?.request ?? 0) + 1 }));
         setOriginalModal({ mode: "crop", itemId: item.itemId });

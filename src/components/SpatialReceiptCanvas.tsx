@@ -228,7 +228,7 @@ export function SpatialReceiptCanvas({
     </div>
     {pages.length > 0 && onOpenOriginal && <button type="button" className="qr-view-original-btn"
       style={{ bottom: drawerHeight + 10 }}
-      aria-label="全屏查看原图或框选重识"
+      aria-label="全屏查看原图或调框重识"
       onClick={() => onOpenOriginal("view", spotlightId)}>
       <Maximize2 size={12} aria-hidden="true" />查看原图
     </button>}
@@ -630,14 +630,14 @@ function OriginalReceiptModalBody({
     onSelectSpotlight?.(target.id);
   }
 
-  function toggleMode() {
-    if (!canCrop || isBusy) return;
-    if (effectiveMode === "crop") {
+  function switchMode(next: "view" | "crop") {
+    if (!canCrop || isBusy || next === effectiveMode) return;
+    if (next === "view") {
       setMode("view");
       setDraft(null);
       return;
     }
-    // Prefer an item on the currently displayed page before falling back to another page.
+    // Prefer an item on the currently displayed page before falling back to an empty-page state.
     const targetOnPage = pageLines.find(line => line.id === cropItemId) ?? pageLines[0];
     if (targetOnPage) {
       enterCropFor(targetOnPage.id);
@@ -704,20 +704,26 @@ function OriginalReceiptModalBody({
     ? (draft?.id === activeLine.id ? draft.crop : { unit: "%", ...box2dToPercentCrop(activeLine.box2d) })
     : undefined;
 
-  return <div ref={dialogRef} className="qr-lightbox" role="dialog" aria-modal="true" aria-label={effectiveMode === "crop" ? "全屏框选重识" : "全屏查看原图"} onKeyDown={handleKeys}>
+  return <div ref={dialogRef} className="qr-lightbox" role="dialog" aria-modal="true" aria-label={effectiveMode === "crop" ? "全屏调框重识" : "全屏查看原图"} onKeyDown={handleKeys}>
     <header className="qr-lightbox-head">
-      <button ref={closeRef} type="button" className="qr-lb-btn" disabled={isBusy} onClick={onClose}>
+      <button ref={closeRef} type="button" className="qr-lb-btn justify-self-start" disabled={isBusy} onClick={onClose}>
         <X size={14} aria-hidden="true" />关闭
       </button>
-      <div className="flex items-center gap-1.5">
+      {canCrop ? <div className="qr-lb-seg justify-self-center" role="group" aria-label="原图查看模式">
+        <button type="button" className={`qr-lb-seg-btn ${effectiveMode === "view" ? "active" : ""}`}
+          disabled={isBusy} aria-pressed={effectiveMode === "view"} onClick={() => switchMode("view")}>
+          看原图
+        </button>
+        <button type="button" className={`qr-lb-seg-btn ${effectiveMode === "crop" ? "active" : ""}`}
+          disabled={isBusy} aria-pressed={effectiveMode === "crop"} onClick={() => switchMode("crop")}>
+          <Crop size={12} aria-hidden="true" />调框重识
+        </button>
+      </div> : <div />}
+      <div className="justify-self-end">
         {hasPrivacyBoxes && <button type="button" className={`qr-lb-btn ${localMask ? "qr-lb-btn-safe" : "qr-lb-btn-warn"}`}
           aria-pressed={localMask} onClick={() => setLocalMask(value => !value)}>
           {localMask ? <EyeOff size={12} aria-hidden="true" /> : <Eye size={12} aria-hidden="true" />}
           {localMask ? "隐私已遮" : "显示原字"}
-        </button>}
-        {canCrop && <button type="button" className={`qr-lb-btn ${effectiveMode === "crop" ? "qr-lb-btn-active" : ""}`}
-          disabled={isBusy} aria-pressed={effectiveMode === "crop"} onClick={toggleMode}>
-          <Crop size={12} aria-hidden="true" />{effectiveMode === "crop" ? "纯看原图" : "框选重识"}
         </button>}
       </div>
     </header>
@@ -731,7 +737,7 @@ function OriginalReceiptModalBody({
     </div>}
 
     {effectiveMode === "crop" && !activeLine && <div className="qr-lightbox-empty-note" role="status">
-      当前页暂无可框选的识别项，请切换至含明细页或返回纯看原图
+      当前页暂无可框选的识别项，请切换至含明细页或切回「看原图」
     </div>}
     {effectiveMode === "crop" && activeLine && <span className="sr-only" role="status" aria-live="polite">
       {recheckingItemId === activeLine.id
@@ -803,9 +809,7 @@ function OriginalReceiptModalBody({
             <Plus size={13} aria-hidden="true" />
           </button>
         </div>
-        {canCrop ? <button type="button" className="qr-lb-primary" onClick={toggleMode}>
-          <Crop size={13} aria-hidden="true" />框选重识
-        </button> : <span className="text-[11px] text-slate-400">双指捏合或双击缩放</span>}
+        <span className="text-[11px] text-slate-400">双指捏合或双击缩放</span>
       </>}
     </footer>
   </div>;

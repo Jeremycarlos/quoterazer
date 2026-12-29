@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SAMPLE_META } from "../../data/samples";
-import { computeAuditSummary, formatMoney, type AuditReviewState, type AuditReviewSummary } from "@/components/DraggableAuditDrawer";
+import { computeAuditSummary, formatMoney, type AuditReviewState, type AuditReviewSummary, type ReviewItem } from "@/components/DraggableAuditDrawer";
 import { mileageText, type HomeUtility, type RecentQuote, type VehicleContext } from "@/components/HomeDashboard";
 import type { ScanStep } from "@/components/LaserScanTransition";
 import type { QuoteRazorScreen, QuoteRazorTheme, StageAction } from "@/components/PhoneFrameShell";
@@ -40,6 +40,7 @@ interface Scan extends Upload {
 interface Quote extends Upload {
   id: string;
   recheckUsage?: DetectionUsage;
+  chatUsage?: DetectionUsage;
   vehicle: VehicleContext;
   result: FinalAuditResult;
   noApiKeyFallback: boolean;
@@ -131,6 +132,7 @@ export function useAuditWorkflow() {
   const [fallbackMode, setFallbackMode] = useState(false);
   const [captureOpen, setCaptureOpen] = useState(false);
   const [activeUtility, setActiveUtility] = useState<HomeUtility | null>(null);
+  const [focusedChatItemId, setFocusedChatItemId] = useState<string | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
@@ -174,6 +176,10 @@ export function useAuditWorkflow() {
   const activeResult = mismatch?.result ?? quote?.result ?? null;
   const review = mismatch?.review ?? quote?.review;
   const summary = useMemo(() => activeResult && review ? computeAuditSummary(activeResult, review) : null, [activeResult, review]);
+  const focusedChatItem = useMemo(
+    () => (focusedChatItemId && summary ? summary.items.find(item => item.itemId === focusedChatItemId) ?? null : null),
+    [focusedChatItemId, summary],
+  );
   // Only surface real uploaded audits in "recent quotes" so built-in samples never duplicate on Home.
   const recentQuotes = useMemo(
     () => history.filter(entry => !entry.result.isSampleFallback && entry.pages.length > 0).map(entry => entry.recent),
@@ -203,8 +209,25 @@ export function useAuditWorkflow() {
 
   function closeUtility() {
     setActiveUtility(null);
+    setFocusedChatItemId(null);
     // Returning to edit the same upload keeps its detection calls.
     if (pendingPages.length) setCaptureOpen(true);
+  }
+
+  function openCopilotForItem(item: ReviewItem) {
+    setFocusedChatItemId(item.itemId);
+    setActiveUtility("rebuttal");
+  }
+
+  function openCopilotGeneral() {
+    setFocusedChatItemId(null);
+    setActiveUtility("rebuttal");
+  }
+
+  function recordChatUsage(usage: DetectionUsage) {
+    if (!auditId) return;
+    setHistory(previous => previous.map(entry => entry.id === auditId
+      ? { ...entry, chatUsage: addUsage(entry.chatUsage, usage) } : entry));
   }
 
   function openCapture() {
@@ -221,6 +244,7 @@ export function useAuditWorkflow() {
   function closeSheets() {
     closeCapture();
     setActiveUtility(null);
+    setFocusedChatItemId(null);
     setShareOpen(false);
     setTelemetryOpen(false);
   }
@@ -508,6 +532,8 @@ export function useAuditWorkflow() {
     activePages: scan?.pages ?? quote?.pages ?? [], activeResult, reportVehicle: quote?.vehicle, detectionUsage: quote?.detectionUsage,
     editingLiveReport, isSampleFallback: quote?.noApiKeyFallback ?? false, fallbackMode, suspectItemId: mismatch?.suspectItemId,
     review, updateReview, summary, recentQuotes, openRecent, adjustItemBox, recheckItem, recheckingItemId, recheckUsage: quote?.recheckUsage,
+    chatUsage: quote?.chatUsage, recordChatUsage, focusedChatItem, clearFocusedChatItem: () => setFocusedChatItemId(null),
+    openCopilotForItem, openCopilotGeneral,
     captureOpen, openCapture, closeCapture, pendingPages, detectedVehicle, activeUtility, setActiveUtility, closeUtility,
     shareOpen, setShareOpen, telemetryOpen, setTelemetryOpen,
     toast, showToast, startLiveAudit, startSampleAudit, handleStageAction,

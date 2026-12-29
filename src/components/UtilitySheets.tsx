@@ -19,7 +19,7 @@ export interface SheetProps {
 export function trapDialogTabKey(event: KeyboardEvent<HTMLElement>, container: HTMLElement | null) {
   if (event.key !== "Tab" || !container) return;
   const controls = Array.from(container.querySelectorAll<HTMLElement>(
-    'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
+    'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), summary, a[href], [tabindex="0"]',
   )).filter(element => element.getClientRects().length > 0);
   const target = event.shiftKey ? controls.at(-1) : controls[0];
   const edge = event.shiftKey ? controls[0] : controls.at(-1);
@@ -510,14 +510,14 @@ export function SharePosterSheet({ result, summary, vehicleContext, ...sheet }: 
   </SheetFrame>;
 }
 
-export function PmTelemetrySheet({ stage2, detectionUsage, recheckUsage, ...sheet }: SheetProps & {
-  stage2?: Stage2Output; detectionUsage?: DetectionUsage; recheckUsage?: DetectionUsage;
+export function PmTelemetrySheet({ stage2, detectionUsage, recheckUsage, chatUsage, ...sheet }: SheetProps & {
+  stage2?: Stage2Output; detectionUsage?: DetectionUsage; recheckUsage?: DetectionUsage; chatUsage?: DetectionUsage;
 }) {
   const telemetry = stage2?.telemetry;
   const trace = stage2?.trace;
-  const inputTokens = (detectionUsage?.inputTokens ?? 0) + (recheckUsage?.inputTokens ?? 0);
-  const outputTokens = (detectionUsage?.outputTokens ?? 0) + (recheckUsage?.outputTokens ?? 0);
-  const estimatedCostRmb = (detectionUsage?.estimatedCostRmb ?? 0) + (recheckUsage?.estimatedCostRmb ?? 0);
+  const inputTokens = (detectionUsage?.inputTokens ?? 0) + (recheckUsage?.inputTokens ?? 0) + (chatUsage?.inputTokens ?? 0);
+  const outputTokens = (detectionUsage?.outputTokens ?? 0) + (recheckUsage?.outputTokens ?? 0) + (chatUsage?.outputTokens ?? 0);
+  const estimatedCostRmb = (detectionUsage?.estimatedCostRmb ?? 0) + (recheckUsage?.estimatedCostRmb ?? 0) + (chatUsage?.estimatedCostRmb ?? 0);
   const cost = (amount: number) => `¥${amount.toLocaleString("zh-CN", { maximumFractionDigits: 6 })}`;
   const seconds = (ms: number) => `${(ms / 1000).toFixed(2)} s`;
   return <SheetFrame {...sheet} fromTop title="PM 评测轨迹与单次成本透视">
@@ -529,6 +529,7 @@ export function PmTelemetrySheet({ stage2, detectionUsage, recheckUsage, ...shee
           <dd className="tabular font-bold text-[var(--keep)]">{cost(telemetry.estimatedCostRmb + estimatedCostRmb)} / 单</dd>
           {detectionUsage && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含车况预识别 {detectionUsage.calls} 次 · {cost(detectionUsage.estimatedCostRmb)}</dd>}
           {recheckUsage && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含单项重识 {recheckUsage.calls} 次模型调用 · {cost(recheckUsage.estimatedCostRmb)}</dd>}
+          {chatUsage && <dd className="tabular text-[10.5px] text-[var(--ink-3)]">含副驾对话 {chatUsage.calls} 轮 · {cost(chatUsage.estimatedCostRmb)}</dd>}
         </div>
         <div className="qr-info"><dt className="text-[10.5px] text-[var(--ink-3)]">总耗时</dt><dd className="tabular font-semibold">{seconds(telemetry.stage1LatencyMs + telemetry.stage2LatencyMs)}</dd></div>
         <div className="qr-info col-span-2"><dt className="text-[10.5px] text-[var(--ink-3)]">核价路由命中 · Token</dt><dd className="tabular font-semibold">

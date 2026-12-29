@@ -35,6 +35,10 @@
   --verify-bg: rgba(59, 130, 246, 0.14);
   --verify-border: rgba(59, 130, 246, 0.34);
 
+  --safety: #FB923C;
+  --safety-bg: rgba(249, 115, 22, 0.16);
+  --safety-border: rgba(251, 146, 60, 0.45);
+
   --keep: #34D399;
   --keep-bg: rgba(16, 185, 129, 0.12);
   --keep-border: rgba(16, 185, 129, 0.32);
@@ -75,6 +79,10 @@
   --verify: #1D4ED8;
   --verify-bg: #EFF6FF;
   --verify-border: #BFDBFE;
+
+  --safety: #C2410C;
+  --safety-bg: #FFF7ED;
+  --safety-border: #FDBA74;
 
   --keep: #047857;
   --keep-bg: #ECFDF5;

@@ -27,7 +27,12 @@ export async function searchMaintenancePrice({
   const key = process.env.TAVILY_API_KEY?.trim();
   if (!key) return fallback("TAVILY_API_KEY 未配置，已优雅降级至本地基准库");
   const tier = { mainstream_ice: "燃油车", luxury_bba: "豪华车", new_energy_ev: "纯电车" }[vehicleTier];
-  const query = [tier, scrubText(vehicleModelHint ?? "", false), scrubText(itemName), "汽车保养 价格 工时费 元"].join(" ");
+  const query = [
+    tier,
+    scrubText(vehicleModelHint ?? "", false),
+    scrubText(itemName),
+    "保养周期 更换里程 价格 工时费 元",
+  ].filter(Boolean).join(" ");
   const timeout = AbortSignal.timeout(6000);
   try {
     const response = await fetchImpl("https://api.tavily.com/search", {
@@ -40,7 +45,8 @@ export async function searchMaintenancePrice({
     if (response.ok) {
       const data = await response.json();
       const snippets: string[] = data.results.slice(0, 3)
-        .map((row: { content?: string }) => scrubText(row.content ?? "").slice(0, 400)).filter(Boolean);
+        .map((row: { content?: string }) => scrubText(row.content ?? "").slice(0, 400))
+        .filter(Boolean);
       return { snippets, degraded: false };
     }
   } catch {
